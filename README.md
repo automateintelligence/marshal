@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/brand/logo.svg" width="160" alt="Marshal logo"></p>
+
 # Marshal
 
 Marshal is one Claude Code session that manages your other Claude Code sessions. You keep doing the work in
