@@ -6,6 +6,7 @@ Marshal is one Claude Code session that manages your other Claude Code sessions.
 as many sessions as you like (different projects, different repos, tmux windows on a server or local). 
 
 Marshal:
+- make all your decisions from one place: the Decisions Board artifact user interface
 - watches them (tmux panes, transcripts, repos, PRs),
 - relays your decisions to the right session via messaging,
 - makes the easy calls for you under rules you set, and says so,
@@ -13,6 +14,11 @@ Marshal:
   and consequences of the decisions,
 - keeps what it knows in `state/*.md`, committed to git, so a restart or a new machine loses nothing,
 - never writes product code itself.
+
+I think this picture says it all.  We launched Marshal at the beginning of November, 2026.  We are now regularly managing 20 sessions across 6 product lines with daily control of the total token budget.
+<p align="center"><img src="assets/brand/commits_2026.png" height="160" alt="AutomateIntelligence Commits 2026"></p>
+
+
 
 Marshal has two parts:
 
