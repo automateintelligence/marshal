@@ -18,7 +18,7 @@ Marshal:
 I think this picture says it all.  We launched Marshal at the beginning of November, 2026.  We are now regularly managing 20 sessions across 6 product lines with daily control of the total token budget.
 <p align="center"><img src="assets/brand/commits_2026.png" height="160" alt="AutomateIntelligence Commits 2026"></p>
 
-
+<p align="center"><img src="assets/brand/decision_board.png" width="600" alt="Decision Board"></p>
 
 Marshal has two parts:
 
