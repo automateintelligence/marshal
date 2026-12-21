@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="steel" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#F4F7FA"/><stop offset="0.5" stop-color="#C3CED9"/><stop offset="1" stop-color="#8496A8"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="104" fill="#0F2A4A"/>
+  <circle cx="256" cy="256" r="186" fill="none" stroke="url(#steel)" stroke-width="22"/>
+  <circle cx="256" cy="256" r="160" fill="none" stroke="#C3CED9" stroke-width="4" stroke-dasharray="2 12" stroke-linecap="round"/>
+  <path d="M256 116 L290.1 209.1 L389.2 212.7 L311.2 273.9 L338.3 369.3 L256 314 L173.7 369.3 L200.8 273.9 L122.8 212.7 L221.9 209.1 Z"
+        fill="url(#steel)" stroke="#5C6E80" stroke-width="5" stroke-linejoin="round"/>
+  <g fill="url(#steel)" stroke="#5C6E80" stroke-width="4">
+    <circle cx="256" cy="112" r="16"/><circle cx="393" cy="211" r="16"/><circle cx="341" cy="372" r="16"/>
+    <circle cx="171" cy="372" r="16"/><circle cx="119" cy="211" r="16"/>
+  </g>
+  <circle cx="256" cy="258" r="36" fill="#0F2A4A" stroke="#E2B44A" stroke-width="8"/>
+  <circle cx="256" cy="258" r="12" fill="#E2B44A"/>
+</svg>
