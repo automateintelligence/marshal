@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/brand/logo.svg" width="160" alt="Marshal logo"></p>
+<p align="center"><img src="assets/brand/marshal-social-preview.png" height="250" alt="Marshal logo"></p>
 
 # Marshal
 
