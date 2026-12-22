@@ -16,7 +16,9 @@
 # The run's TZ is the owner's time zone ("timezone" in config/marshal.json), so `date` is local.
 # The worktree is detached at github/main, made on first use from the shared .git, and before each
 # pass or flush fetched and reset to github/main exactly (anything an earlier pass left there is
-# dropped). Every commit of the sweep (its pass's and the pending-line flush) is made there through
+# dropped). When it makes the worktree it writes the marker marshal-sweep-worktree (the worktree's
+# own path) into the worktree's private git folder; a checkout without that marker is never reset
+# here or by commit-state.sh, whatever MARSHAL_SWEEP_WORKTREE says. Every commit of the sweep (its pass's and the pending-line flush) is made there through
 # commit-state.sh and pushed to github main, rebasing over anyone else's pushes (state/loop-log.md
 # merges by union, see .gitattributes; a failed push resets the worktree). The main checkout
 # (the owner's and the live Marshal's working tree) is never written: only the precheck reads its live
@@ -127,14 +129,26 @@ prepare_worktree() { # the sweep's own checkout, detached at github/main; never 
       echo "$(stamp) worktree-add-failed $wt"
       return 0
     fi
+    # The proof that this checkout is the sweep's own (see the header).
+    if ! (cd "$wt" && pwd -P >"$(git rev-parse --absolute-git-dir)/marshal-sweep-worktree") 9>&-; then
+      echo "$(stamp) worktree-mark-failed $wt"
+      return 0
+    fi
   fi
-  # Never reset the main checkout, a branch, or a checkout belonging to another repository.
-  local wt_common wt_git wt_branch
+  # Never reset the main checkout, a branch, a checkout belonging to another repository, or any
+  # checkout the sweep did not make itself.
+  local wt_common wt_git wt_branch wt_path
   wt_common="$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 0
   wt_git="$(git -C "$wt" rev-parse --absolute-git-dir 2>/dev/null)" || return 0
   wt_branch="$(git -C "$wt" symbolic-ref -q HEAD 2>/dev/null)"
   if [ "$wt_common" != "$common" ] || [ "$wt_git" = "$common" ] || [ -n "$wt_branch" ]; then
     echo "$(stamp) worktree-refused reason=not-a-detached-linked-worktree $wt"
+    return 0
+  fi
+  wt_path="$(cd "$wt" && pwd -P)" || return 0
+  if [ ! -f "$wt_git/marshal-sweep-worktree" ] || [ -L "$wt_git/marshal-sweep-worktree" ] \
+    || [ "$(cat "$wt_git/marshal-sweep-worktree")" != "$wt_path" ]; then
+    echo "$(stamp) worktree-refused reason=not-made-by-the-sweep $wt"
     return 0
   fi
   # Start every use at github/main exactly: whatever an earlier pass left (a commit that never

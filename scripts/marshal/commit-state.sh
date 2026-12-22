@@ -5,16 +5,19 @@
 #
 # Commits exactly the files named, each one an existing regular file directly under the repo's
 # state/ folder (no "..", no symbolic links, nothing outside state/), and nothing else, even when
-# other files are modified. Runs only in a checkout on main or on a detached HEAD (the sweep's own
-# worktree, ~/.cache/claude/marshal-sweep/<repo-id>/wt), never on another branch; on a detached HEAD the only
-# file it publishes is state/loop-log.md (the live Marshal is the single writer of every other
-# state file). Then pushes HEAD to github main; when the push is refused it runs git pull --rebase
+# other files are modified. Runs only in a checkout on main or in the sweep's own worktree
+# (~/.cache/claude/marshal-sweep/<repo-id>/wt), never on another branch or in any other detached
+# checkout. The sweep's worktree is proved, never inferred from a detached HEAD: sweep.sh writes
+# the file marshal-sweep-worktree, holding the worktree's own path, into that worktree's private
+# git folder when it makes it, and only a detached linked worktree whose marker names its own path
+# counts. There the only file it publishes is state/loop-log.md (the live Marshal is the single
+# writer of every other state file). Then pushes HEAD to github main; when the push is refused it runs git pull --rebase
 # and tries again, at most COMMIT_STATE_TRIES times (default 3). The append-only state/loop-log.md
 # rebases with git's union merge (.gitattributes), so two writers' new lines both land. Network git
 # commands get COMMIT_STATE_TIMEOUT seconds each (default 60) and never prompt. With nothing new
 # to commit it still pushes earlier local commits. Exit 0 only when the push succeeded (github
 # main has every local commit), else 1 with one line on stderr. When it fails on main, the commit
-# stays local for the next try. When it fails on a detached HEAD (the sweep's worktree), the
+# stays local for the next try. When it fails in the sweep's worktree (and only there), the
 # worktree is reset to github/main and cleaned, so no stranded commit reaches a later fire, and
 # the precheck snapshot (MARSHAL_SWEEP_CACHE/snapshot.json) is deleted, so the next fire runs the
 # full sweep; the caller makes the change again (sweep.sh keeps its pending lines until a push
@@ -26,10 +29,11 @@ repo="$(cd "$here/../.." && pwd)"
 tries="${COMMIT_STATE_TRIES:-3}"
 limit="${COMMIT_STATE_TIMEOUT:-60}"
 export GIT_TERMINAL_PROMPT=0
+sweep_wt=no # yes only once is_sweep_worktree proved it
 fail() { echo "commit-state: $*" >&2; exit 1; }
-give_up() { # fail; on the sweep's detached worktree, first drop every local commit and edit
+give_up() { # fail; in the sweep's own worktree, first drop every local commit and edit
   git rebase --abort 2>/dev/null || true
-  if [ "$branch" = HEAD ]; then
+  if [ "$sweep_wt" = yes ]; then
     # Publishing failed: the next fire must run the full sweep, whatever claude's exit code.
     cache="$(MARSHAL_ROOT="$repo" python3 -I "$here/settings.py" cache)"
     rm -f "$cache/snapshot.json"
@@ -37,6 +41,19 @@ give_up() { # fail; on the sweep's detached worktree, first drop every local com
     fail "$1; the sweep worktree was reset to github/main, so make the change again on a later fire"
   fi
   fail "$1; the commit stays local for the next try"
+}
+
+# The sweep's own worktree, proved positively (see the header): a linked worktree (its git
+# folder is not the shared one) whose marker file names this very checkout.
+is_sweep_worktree() {
+  local gitdir top marker
+  gitdir="$(git rev-parse --absolute-git-dir)" || return 1
+  [ "$gitdir" != "$common" ] || return 1
+  top="$(cd "$(git rev-parse --show-toplevel)" && pwd -P)" || return 1
+  [ "$top" = "$(pwd -P)" ] || return 1
+  marker="$gitdir/marshal-sweep-worktree"
+  [ -f "$marker" ] && [ ! -L "$marker" ] || return 1
+  [ "$(cat "$marker")" = "$top" ]
 }
 
 msgs=() files=()
@@ -59,6 +76,11 @@ flock -w "${COMMIT_STATE_LOCK_WAIT:-300}" 8 || fail "another state commit is sti
 branch="$(git rev-parse --abbrev-ref HEAD)"
 [ "$branch" = main ] || [ "$branch" = HEAD ] \
   || fail "this checkout is on branch $branch, not main or a detached HEAD; nothing was committed"
+if [ "$branch" = HEAD ]; then
+  is_sweep_worktree \
+    || fail "this checkout is on a detached HEAD but is not the sweep's own worktree; nothing was committed"
+  sweep_wt=yes
+fi
 for f in "${files[@]}"; do
   [[ "$f" =~ ^state/[A-Za-z0-9._-]+$ ]] && [[ "$f" != *..* ]] \
     || fail "$f is not a file directly under state/; nothing was committed"

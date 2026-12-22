@@ -136,6 +136,12 @@ def read(path):
         return fh.read()
 
 
+def mark_sweep_worktree(test, wt):
+    """What sweep.sh writes when it makes its worktree: the path, in the worktree's git folder."""
+    gitdir = test.git(wt, "rev-parse", "--absolute-git-dir")
+    write(os.path.join(gitdir, "marshal-sweep-worktree"), os.path.realpath(wt) + "\n")
+
+
 class Repo(unittest.TestCase):
     """A throwaway git checkout holding a copy of scripts/marshal."""
 
@@ -470,6 +476,19 @@ class SweepTests(FakeSweep):
         r = self.sweep(MARSHAL_SWEEP_WORKTREE=self.root)
         self.assertNotEqual(r.returncode, 0)
         self.assertEqual(read(path), "owner's uncommitted work\n")
+        self.assertEqual(self.calls(), [])
+
+    def test_a_detached_worktree_the_sweep_did_not_make_is_never_reset(self):
+        owners = os.path.join(self.tmp, "owners-wt")
+        self.git(self.root, "worktree", "add", "-q", "--detach", owners, "main")
+        write(os.path.join(owners, "state", "watch.md"), "owner's uncommitted work\n")
+        write(os.path.join(owners, "scratch.txt"), "untracked\n")
+        status = self.git(owners, "status", "--porcelain")
+        r = self.sweep(MARSHAL_SWEEP_WORKTREE=owners)
+        self.assertEqual(r.returncode, 1, read(self.log))
+        self.assertIn("worktree-refused", read(self.log))
+        self.assertEqual(self.git(owners, "status", "--porcelain"), status)
+        self.assertEqual(read(os.path.join(owners, "scratch.txt")), "untracked\n")
         self.assertEqual(self.calls(), [])
 
     def test_runs_one_headless_pass_with_the_prompt_file_and_scoped_settings(self):
@@ -1345,9 +1364,11 @@ class CommitStateTests(Repo):
         self.assertEqual(self.git(self.root, "status", "--porcelain"), "")
 
     def detached(self):
-        """The sweep's worktree: a detached checkout of main."""
+        """The sweep's worktree: a detached checkout of main, marked as sweep.sh marks the one it
+        makes (a file in the worktree's own git folder naming the worktree's path)."""
         wt = os.path.join(self.tmp, "sweep-wt")
         self.git(self.root, "worktree", "add", "-q", "--detach", wt, "main")
+        mark_sweep_worktree(self, wt)
         return wt
 
     def commit_in(self, checkout, *args, **extra):
@@ -1427,6 +1448,43 @@ class CommitStateTests(Repo):
             "# Log\nfrom the sweep",
         )
         self.assertEqual(self.git(wt, "rev-parse", "--abbrev-ref", "HEAD"), "HEAD")
+
+    def test_a_detached_checkout_that_is_not_the_sweeps_is_left_as_it_was(self):
+        """A detached HEAD alone never proves the sweep's worktree: the owner's own detached
+        checkouts (linked or main, unmarked or marked for another path) are never reset."""
+        write(os.path.join(self.remote, "hooks", "pre-receive"), "#!/bin/sh\nexit 1\n", 0o755)
+        sweep_wt = self.detached()
+        owners = os.path.join(self.tmp, "owners-wt")
+        self.git(self.root, "worktree", "add", "-q", "--detach", owners, "main")
+        copied = os.path.join(self.tmp, "copied-wt")
+        self.git(self.root, "worktree", "add", "-q", "--detach", copied, "main")
+        marker = os.path.join(self.git(sweep_wt, "rev-parse", "--absolute-git-dir"),
+                              "marshal-sweep-worktree")
+        shutil.copy2(marker, os.path.join(
+            self.git(copied, "rev-parse", "--absolute-git-dir"), "marshal-sweep-worktree"))
+        cache = os.path.join(self.tmp, "cache")
+        snap = os.path.join(cache, "snapshot.json")
+        for name, checkout in (("unmarked linked", owners), ("marked for another path", copied),
+                               ("main checkout", self.root)):
+            with self.subTest(checkout=name):
+                if checkout == self.root:
+                    self.git(self.root, "checkout", "-q", "--detach")
+                write(os.path.join(checkout, "notes.txt"), "owner's committed work\n")
+                self.git(checkout, "add", "notes.txt")
+                self.git(checkout, "commit", "-q", "-m", "owner's local commit")
+                write(os.path.join(checkout, "scratch.txt"), "untracked\n")
+                write(os.path.join(checkout, "state", "loop-log.md"), "# Log\n- owner's edit\n")
+                head = self.git(checkout, "rev-parse", "HEAD")
+                status = self.git(checkout, "status", "--porcelain")
+                write(snap, "{}")
+                r = self.commit_in(checkout, "-m", "log", "state/loop-log.md",
+                                   COMMIT_STATE_TRIES="1", MARSHAL_SWEEP_CACHE=cache)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("not the sweep's own worktree", r.stderr)
+                self.assertEqual(self.git(checkout, "rev-parse", "HEAD"), head)
+                self.assertEqual(self.git(checkout, "status", "--porcelain"), status)
+                self.assertEqual(read(os.path.join(checkout, "scratch.txt")), "untracked\n")
+                self.assertTrue(os.path.exists(snap))
 
     def test_a_checkout_on_another_branch_is_refused(self):
         self.git(self.root, "switch", "-q", "-c", "feature")
