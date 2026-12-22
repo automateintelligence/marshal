@@ -1,0 +1,9 @@
+{
+  "owner_name": "Alex",
+  "timezone": "Europe/Berlin",
+  "projects": [
+    { "code": "AT", "name": "Atlas" },
+    { "code": "BC", "name": "Beacon" }
+  ],
+  "watch_repos": []
+}
