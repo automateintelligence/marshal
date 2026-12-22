@@ -125,7 +125,8 @@ are never copied. Strings are length-limited and stripped of control characters.
 a fake secret placed inside a message never reaches either output file.
 
 The outputs live in `state/`, and the settings in `config/marshal.json`: both are private. The
-workspace's `pre-push` guard refuses to send either to a public repository.
+workspace's `pre-push` guard refuses to push either to a public GitHub repository (it needs `gh` to
+know which repositories are public; the public Marshal repo is refused without it).
 
 ## 6. Running it
 

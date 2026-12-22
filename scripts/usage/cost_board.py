@@ -215,6 +215,8 @@ def check_prices(section: dict, where: Path) -> dict:
         raise ValueError(f"{where}: missing key 'cost_board.prices.models'")
     checked = {}
     for name, rates in models.items():
+        if name.startswith("_"):  # a note, as everywhere in the settings
+            continue
         label = f"{where}: model {name}"
         if not isinstance(rates, dict):
             raise ValueError(f"{label} is not an object of rates")

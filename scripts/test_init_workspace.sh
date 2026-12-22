@@ -93,6 +93,14 @@ check "the copied Cost Board runs with the copied settings" '[ "$rc" -eq 0 ] && 
 printf 'MY SETTINGS\n' > "$cost/config/marshal.json"
 sh "$init" "$cost" --with-cost-board --with-usage > "$work/out" 2>&1; rc=$?
 check "running again keeps the owner's settings" '[ "$rc" -eq 0 ] && [ "$(cat "$cost/config/marshal.json")" = "MY SETTINGS" ] && grep -q "kept   config/marshal.json" "$work/out"'
+check "it says the kept settings lack the cost_board section" 'grep -q "has no cost_board section" "$work/out"'
+printf '{"cost_board": {}}\n' > "$cost/config/marshal.json"
+sh "$init" "$cost" --with-cost-board > "$work/out" 2>&1
+check "no such note when the section is there" '! grep -q "has no cost_board section" "$work/out"'
+printf '{"owner_name": "old"}\n' > "$cost/config/marshal.example.json"
+rm "$cost/config/marshal.json"
+sh "$init" "$cost" --with-cost-board > "$work/out" 2>&1
+check "new settings come from the plugin's example, not an older copy in the workspace" 'cmp -s "$cost/config/marshal.json" "$root/config/marshal.example.json"'
 check "both flags give both pieces" '[ -f "$cost/scripts/usage/usage-courier.sh" ] && [ -f "$cost/scripts/usage/cost_board.py" ]'
 
 # 6. Refusals.

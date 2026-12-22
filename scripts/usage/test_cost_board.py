@@ -685,6 +685,18 @@ class ReadingTests(unittest.TestCase):
             row = load(out)[0]["rows"][0]
             self.assertEqual(row["by_model"]["claude-test-a-20260101"]["cost_usd"], 7.0)
 
+    def test_notes_among_the_prices_are_not_models(self):
+        def note(settings):
+            settings["cost_board"]["prices"]["models"]["_about"] = "checked today"
+
+        with (
+            tempfile.TemporaryDirectory() as root,
+            tempfile.TemporaryDirectory() as out,
+        ):
+            workspace(root, note)
+            proc = run_board(out, root=root)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+
     def test_day_of_the_clock_change_is_25_hours_long(self):
         # US clocks went back on 2026-11-01: midnight to midnight is 04:00Z to 05:00Z next day.
         sid = "acacacac-acac-4cac-8cac-acacacacacac"

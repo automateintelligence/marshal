@@ -101,8 +101,10 @@ if [ "$with_cost_board" -eq 1 ]; then
     copy_file docs/specs/2026-12-09-cost-board.md
     if [ -e "$target/config/marshal.json" ]; then
         echo "kept   config/marshal.json (already there)"
+        grep -q '"cost_board"' "$target/config/marshal.json" ||
+            echo "NOTE   config/marshal.json has no cost_board section: add the one from $src_root/config/marshal.example.json"
     else
-        cp "$target/config/marshal.example.json" "$target/config/marshal.json"
+        cp "$src_root/config/marshal.example.json" "$target/config/marshal.json"
         echo "copied config/marshal.json (EXAMPLE values: set your name and time zone)"
     fi
 fi
