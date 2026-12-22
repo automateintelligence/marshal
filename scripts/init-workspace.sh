@@ -2,10 +2,12 @@
 # Create a new Marshal workspace: your own folder, and your own git repository, holding Marshal's
 # rules (CLAUDE.md), docs/ and state/ templates. /marshal:init runs this.
 #
-# Usage: init-workspace.sh FOLDER [--with-usage] [--with-bus]
+# Usage: init-workspace.sh FOLDER [--with-usage] [--with-bus] [--with-sweep]
 #   FOLDER         where the workspace goes (created if needed; a leading ~ is expanded)
 #   --with-usage   also copy the budget recorder (scripts/usage/)
 #   --with-bus     also copy the optional bus for several Marshals (scripts/bus/, docs/specs/, .claude/settings.json)
+#   --with-sweep   also copy the cron sweep (scripts/marshal/ sweep files, scripts/sessions/, .gitattributes,
+#                  config/marshal.example.json); prints the crontab line, never installs it
 #
 # What it does: copies the template files from this plugin (or checkout) into FOLDER, never
 # overwriting a file that is already there; runs git init when FOLDER is not a repository (no
@@ -21,16 +23,18 @@ src_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 folder=''
 with_usage=0
 with_bus=0
+with_sweep=0
 for arg in "$@"; do
     case "$arg" in
         --with-usage) with_usage=1 ;;
         --with-bus) with_bus=1 ;;
-        -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+        --with-sweep) with_sweep=1 ;;
+        -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
         -*) echo "unknown argument: $arg" >&2; exit 1 ;;
         *) [ -z "$folder" ] || { echo "only one folder allowed" >&2; exit 1; }; folder=$arg ;;
     esac
 done
-[ -n "$folder" ] || { echo "usage: init-workspace.sh FOLDER [--with-usage] [--with-bus]" >&2; exit 1; }
+[ -n "$folder" ] || { echo "usage: init-workspace.sh FOLDER [--with-usage] [--with-bus] [--with-sweep]" >&2; exit 1; }
 
 case "$folder" in
     "~") folder=$HOME ;;
@@ -88,6 +92,15 @@ if [ "$with_bus" -eq 1 ]; then
     copy_tree docs/specs
     copy_file .claude/settings.json
 fi
+if [ "$with_sweep" -eq 1 ]; then
+    for f in precheck.py sweep.sh sweep-cron.sh sweep-prompt.md sweep-settings.json commit-state.sh \
+             pending-message.sh settings.py test_precheck.py test_sweep.py test_settings.py; do
+        copy_file "scripts/marshal/$f"
+    done
+    copy_tree scripts/sessions
+    copy_file .gitattributes
+    copy_file config/marshal.example.json
+fi
 
 if [ ! -e "$target/.git" ]; then
     git init -q -b main "$target" 2> /dev/null || git init -q "$target"
@@ -107,3 +120,14 @@ Next:
   2. Put this folder in your OWN PRIVATE GitHub repo (see the README, "Install", step 5).
      Never fork the public Marshal repo for your workspace, and never push your state/ there.
 MSG
+
+if [ "$with_sweep" -eq 1 ]; then
+    cat <<MSG
+  3. The cron sweep is copied but NOT installed. Before installing it: copy
+     config/marshal.example.json to config/marshal.json and fill it in (the sweep needs "timezone"),
+     name the remote "github", and give cron a login (README.md, "Optional pieces", "Cron sweep").
+     Install it with:   scripts/marshal/sweep-cron.sh install
+     which adds this crontab line (remove it with: scripts/marshal/sweep-cron.sh uninstall):
+       13,28,43,58 * * * * $target/scripts/marshal/sweep.sh # marshal-sweep $target
+MSG
+fi
