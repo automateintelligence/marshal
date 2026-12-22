@@ -1094,6 +1094,36 @@ class CommitStateTests(Repo):
         still_modified = self.git(self.root, "diff", "--name-only").split("\n")
         self.assertEqual(sorted(still_modified), ["CLAUDE.md", "state/loop-log.md"])
 
+    def test_overlapping_commit_helpers_wait_for_the_first_transaction(self):
+        entered = os.path.join(self.tmp, "entered")
+        release = os.path.join(self.tmp, "release")
+        write(os.path.join(self.root, ".git", "hooks", "pre-commit"),
+              f'#!/bin/sh\ntouch "{entered}"\nwhile [ ! -e "{release}" ]; do sleep 0.05; done\n', 0o755)
+        write(os.path.join(self.root, "state", "watch.md"), "first writer\n")
+        write(os.path.join(self.root, "state", "loop-log.md"), "second writer\n")
+        first = subprocess.Popen(
+            [self.script("commit-state.sh"), "-m", "first", "state/watch.md"],
+            env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        second = None
+        try:
+            deadline = time.monotonic() + 10
+            while not os.path.exists(entered) and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(os.path.exists(entered))
+            second = subprocess.Popen(
+                [self.script("commit-state.sh"), "-m", "second", "state/loop-log.md"],
+                env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            time.sleep(0.2)
+        finally:
+            write(release, "release\n")
+            first_out = first.communicate(timeout=20)
+            second_out = second.communicate(timeout=20) if second else None
+        self.assertEqual(first.returncode, 0, first_out)
+        self.assertIsNotNone(second)
+        self.assertEqual(second.returncode, 0, second_out)
+        self.assertEqual(self.git(self.remote, "show", "main:state/watch.md"), "first writer")
+        self.assertEqual(self.git(self.remote, "show", "main:state/loop-log.md"), "second writer")
+
     def test_refuses_anything_outside_state_or_not_a_plain_file(self):
         os.symlink(
             os.path.join(self.root, "CLAUDE.md"),

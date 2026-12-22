@@ -51,6 +51,11 @@ done
 [ "${#files[@]}" -gt 0 ] || fail "name the state/ files to commit"
 
 cd "$repo"
+# Git's index lock protects individual commands, not this add/commit/rebase/push transaction.
+# Serialize helpers across all worktrees; this lock is separate from sweep.sh's outer lock.
+common="$(git rev-parse --path-format=absolute --git-common-dir)"
+exec 8>"$common/marshal-commit-state.lock"
+flock -w "${COMMIT_STATE_LOCK_WAIT:-300}" 8 || fail "another state commit is still running"
 branch="$(git rev-parse --abbrev-ref HEAD)"
 [ "$branch" = main ] || [ "$branch" = HEAD ] \
   || fail "this checkout is on branch $branch, not main or a detached HEAD; nothing was committed"
