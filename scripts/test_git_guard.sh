@@ -123,6 +123,36 @@ check "public remote with an extra file in state/ is refused" '[ "$rc" -eq 1 ]'
 with_vis PUBLIC 'https://github.com/jane/leaky.git' "$sha_reverted"
 check "public remote with a filled commit in the history is refused" '[ "$rc" -eq 1 ]'
 
+# 4b. The settings file (config/marshal.json) and the Cost Board's outputs are private too.
+git -C "$repo" checkout -q "$sha_pristine"
+printf '{"rows": []}\n' > "$repo/state/cost-board.json"
+printf '# Cost Board\n' > "$repo/state/cost-board.md"
+( cd "$repo" && git add -A && git commit -q -m "cost board outputs" )
+sha_board=$(git -C "$repo" rev-parse HEAD)
+git -C "$repo" checkout -q "$sha_pristine"
+mkdir -p "$repo/config"
+printf '{"owner_name": "Alex"}\n' > "$repo/config/marshal.example.json"
+( cd "$repo" && git add -A && git commit -q -m "example settings" )
+sha_example=$(git -C "$repo" rev-parse HEAD)
+printf '{"owner_name": "Alex"}\n' > "$repo/config/marshal.json"
+( cd "$repo" && git add -A && git commit -q -m "settings" )
+sha_settings=$(git -C "$repo" rev-parse HEAD)
+( cd "$repo" && git rm -q config/marshal.json && git commit -q -m "settings removed" )
+sha_settings_removed=$(git -C "$repo" rev-parse HEAD)
+git -C "$repo" checkout -q main
+with_vis PUBLIC 'https://github.com/jane/leaky.git' "$sha_board"
+check "public remote with Cost Board outputs in state/ is refused" '[ "$rc" -eq 1 ]'
+with_vis PUBLIC 'https://github.com/jane/leaky.git' "$sha_settings"
+check "public remote with config/marshal.json is refused" '[ "$rc" -eq 1 ] && printf %s "$err" | grep -q "config/marshal.json"'
+with_vis PUBLIC 'https://github.com/jane/leaky.git' "$sha_settings_removed" "$sha_example"
+check "public remote with config/marshal.json in an earlier pushed commit is refused" '[ "$rc" -eq 1 ]'
+with_vis PUBLIC 'https://github.com/jane/leaky.git' "$sha_example"
+check "public remote with only the example settings passes" '[ "$rc" -eq 0 ]'
+with_vis PRIVATE 'https://github.com/jane/my-marshal.git' "$sha_settings"
+check "private remote with config/marshal.json passes" '[ "$rc" -eq 0 ]'
+with_vis PRIVATE 'https://github.com/automateintelligence/marshal.git' "$sha_settings"
+check "public Marshal repo refuses a workspace with settings" '[ "$rc" -eq 1 ]'
+
 # 5. A public remote passes when state/ is still exactly the templates.
 with_vis PUBLIC 'https://github.com/jane/fork-of-templates.git' "$sha_pristine"
 check "public remote with pristine state passes" '[ "$rc" -eq 0 ]'
