@@ -18,6 +18,8 @@ Marshal:
 This picture says it all.  We launched Marshal at the beginning of November, 2026.  We are now regularly managing 20 sessions across 6 product lines with daily control of the total token budget, maximizing subscription without overspend.
 <p align="center"><img src="assets/brand/commits_2026.png" height="160" alt="AutomateIntelligence Commits 2026"></p>
 
+<p align="center"><img src="assets/brand/decision_board.png" width="600" alt="Decision Board"></p>
+
 Marshal has two parts:
 
 1. **The plugin** (installed from the marketplace into Claude Code). It goes to EVERY session you run, in any repo: a SessionStart hook hands each session the worker rules in `docs/worker-rules.md` (how to ask you questions, review loops, reporting, naming, no flaky tests), so you do not edit `~/.claude/CLAUDE.md`. It also carries four skills written by Matt Pocock and copied unmodified from his repo [mattpocock/skills](https://github.com/mattpocock/skills) (MIT): `/marshal:handoff`, `/marshal:grilling`, `/marshal:grill-with-docs` and `/marshal:domain-modeling`; see Credits. It adds the command `/marshal:init` that creates your workspace.
