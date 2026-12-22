@@ -1259,6 +1259,30 @@ class CommitStateTests(Repo):
         self.assertEqual(self.git(self.remote, "show", "main:state/watch.md"), "first writer")
         self.assertEqual(self.git(self.remote, "show", "main:state/loop-log.md"), "second writer")
 
+    def test_a_lingering_child_of_git_never_holds_the_commit_lock(self):
+        """Hooks and helpers git starts (here a post-commit and a pre-push hook that leave a
+        background process behind) must not inherit the lock, or every later commit would wait."""
+        pids = os.path.join(self.tmp, "lingering.pids")
+        for hook in ("post-commit", "pre-push"):
+            write(os.path.join(self.root, ".git", "hooks", hook),
+                  f'#!/bin/sh\nsleep 30 </dev/null >/dev/null 2>&1 &\necho $! >> "{pids}"\n', 0o755)
+        write(os.path.join(self.root, "state", "watch.md"), "# Watch\nmine\n")
+        try:
+            r = self.commit("-m", "watch", "state/watch.md")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(len(read(pids).split()), 2)  # both children are still running
+            with open(os.path.join(self.root, ".git", "marshal-commit-state.lock"), "a") as fh:
+                try:
+                    fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    self.fail("a process git started still holds the commit lock")
+        finally:
+            for pid in read(pids).split() if os.path.exists(pids) else []:
+                try:
+                    os.kill(int(pid), 9)
+                except ProcessLookupError:
+                    pass
+
     def test_refuses_anything_outside_state_or_not_a_plain_file(self):
         os.symlink(
             os.path.join(self.root, "CLAUDE.md"),
