@@ -290,6 +290,62 @@ check "--with-test-slots prints how to install it" 'grep -q "ln -s .*ws-slots/sc
 check "--with-test-slots installs nothing itself" '[ ! -e "$HOME/.local" ]'
 check "--with-test-slots does not copy the recorder or the bus" '[ ! -e "$work/ws-slots/scripts/usage" ] && [ ! -e "$work/ws-slots/scripts/bus" ]'
 
+# 5d. The Cost Board: its own flag, with the settings module and a settings file made from the example.
+check "--with-usage does not copy the Cost Board" '[ -z "$(find "$work/ws-usage" -name "*cost?board*")" ]'
+cost="$work/ws-cost"
+sh "$init" "$cost" --with-cost-board > "$work/out" 2>&1; rc=$?
+check "--with-cost-board exits 0" '[ "$rc" -eq 0 ]'
+for f in scripts/usage/cost_board.py scripts/usage/test_cost_board.py scripts/usage/fixtures/cost-board/config/marshal.json \
+         scripts/usage/fixtures/cost-board/state/usage.md scripts/marshal/settings.py config/marshal.example.json \
+         config/marshal.json docs/specs/2026-12-09-cost-board.md; do
+    check "--with-cost-board copied $f" '[ -f "$cost/$f" ]'
+done
+check "--with-cost-board does not copy the recorder or the bus" '[ ! -e "$cost/scripts/usage/usage-courier.sh" ] && [ ! -e "$cost/scripts/bus" ]'
+check "--with-cost-board does not copy the Decision Board" '[ ! -e "$cost/docs/decision-board.html" ] && [ ! -e "$cost/scripts/marshal/board_sync.py" ] && [ ! -e "$cost/state/questions" ]'
+check "--with-cost-board copies the plugin's settings module" 'cmp -s "$cost/scripts/marshal/settings.py" "$root/scripts/marshal/settings.py"'
+check "--with-cost-board says the settings hold example values, as step 3" 'grep -q "^  3. Settings: config/marshal.json was made from config/marshal.example.json" "$work/out"'
+check "config/marshal.json starts as the example" 'cmp -s "$cost/config/marshal.json" "$root/config/marshal.example.json"'
+mkdir -p "$work/no-projects"
+python3 -I "$cost/scripts/usage/cost_board.py" --projects-dir "$work/no-projects" --since 2026-01-01 --until 2026-01-07 > "$work/out" 2>&1; rc=$?
+check "the copied Cost Board runs with the copied settings" '[ "$rc" -eq 0 ] && [ -f "$cost/state/cost-board.md" ]'
+printf 'MY SETTINGS\n' > "$cost/config/marshal.json"
+sh "$init" "$cost" --with-cost-board --with-usage > "$work/out" 2>&1; rc=$?
+check "running again keeps the settings module and the example" 'grep -q "kept   scripts/marshal/settings.py" "$work/out" && grep -q "kept   config/marshal.example.json" "$work/out"'
+check "running again keeps the owner's settings" '[ "$rc" -eq 0 ] && [ "$(cat "$cost/config/marshal.json")" = "MY SETTINGS" ] && grep -q "kept   config/marshal.json" "$work/out"'
+check "it says the kept settings lack the cost_board section" 'grep -q "has no cost_board section" "$work/out"'
+printf '{"cost_board": {}}\n' > "$cost/config/marshal.json"
+sh "$init" "$cost" --with-cost-board > "$work/out" 2>&1
+check "no such note when the section is there" '! grep -q "has no cost_board section" "$work/out"'
+printf '{"owner_name": "old"}\n' > "$cost/config/marshal.example.json"
+rm "$cost/config/marshal.json"
+sh "$init" "$cost" --with-cost-board > "$work/out" 2>&1
+check "new settings come from the plugin's example, not an older copy in the workspace" 'cmp -s "$cost/config/marshal.json" "$root/config/marshal.example.json"'
+check "both flags give both pieces" '[ -f "$cost/scripts/usage/usage-courier.sh" ] && [ -f "$cost/scripts/usage/cost_board.py" ]'
+check "--with-bus does not copy the Cost Board spec" '[ ! -e "$work/ws-bus/docs/specs/2026-12-09-cost-board.md" ]'
+both="$work/ws-both"
+sh "$init" "$both" --with-board --with-cost-board --with-test-slots > "$work/out" 2>&1; rc=$?
+check "--with-board --with-cost-board --with-test-slots exits 0" '[ "$rc" -eq 0 ]'
+check "both boards: one settings step, then the board, then the test slots, numbered in order" 'grep -q "^  3. Settings:" "$work/out" && grep -q "^  4. Decision Board: the Decision Board section" "$work/out" && grep -q "^  5. Test slots:" "$work/out"'
+check "both boards: the settings module is the plugin's and the board tests pass with it" '( cd "$both" && rm config/marshal.json && python3 -I scripts/marshal/test_settings.py && python3 -I scripts/usage/test_cost_board.py ) > "$work/out" 2>&1'
+# Adding the Cost Board to a pre-board workspace upgrades the guard too: it writes config/marshal.json.
+cost_up="$work/cost-upgrade"
+sh "$init" "$cost_up" > "$work/out" 2>&1
+cp "$work/legacy-pre-push" "$cost_up/scripts/git-hooks/pre-push"
+cp "$work/legacy-pre-push" "$cost_up/.git/hooks/pre-push"
+( cd "$cost_up" && git add state scripts/git-hooks && git commit -q -m "pre-board workspace" )
+cost_up_base=$(git -C "$cost_up" rev-parse HEAD)
+sh "$init" "$cost_up" --with-cost-board > "$work/out" 2>&1; rc=$?
+check "Cost Board upgrade succeeds for the shipped pre-board guard" '[ "$rc" -eq 0 ]'
+check "Cost Board upgrade updates the guard source and installed hook, saving the old ones" 'cmp -s "$cost_up/scripts/git-hooks/pre-push" "$root/scripts/git-hooks/pre-push" && cmp -s "$cost_up/.git/hooks/pre-push" "$root/scripts/git-hooks/pre-push" && cmp -s "$work/legacy-pre-push" "$cost_up/scripts/git-hooks/pre-push.bak" && cmp -s "$work/legacy-pre-push" "$cost_up/.git/hooks/pre-push.bak"'
+( cd "$cost_up" && git add config/marshal.json && git commit -q -m "cost board settings" )
+cost_up_head=$(git -C "$cost_up" rev-parse HEAD)
+( cd "$cost_up" && printf 'refs/heads/main %s refs/heads/main %s\n' "$cost_up_head" "$cost_up_base" | MARSHAL_GH="$work/public-gh" sh .git/hooks/pre-push origin https://github.com/example/public-workspace.git ) > "$work/out" 2>&1; rc=$?
+check "after the Cost Board upgrade a public push of config/marshal.json is refused" '[ "$rc" -eq 1 ] && grep -q "config/marshal.json" "$work/out"'
+printf '\n# owner customization\n' >> "$cost_up/scripts/git-hooks/pre-push"
+cp "$cost_up/scripts/git-hooks/pre-push" "$work/custom-guard"
+sh "$init" "$cost_up" --with-cost-board > "$work/out" 2>&1; rc=$?
+check "Cost Board upgrade refuses a custom guard source without overwriting it" '[ "$rc" -eq 3 ] && cmp -s "$work/custom-guard" "$cost_up/scripts/git-hooks/pre-push"'
+
 # 6. Refusals.
 sh "$init" "$root/inside-the-plugin" > "$work/out" 2>&1; rc=$?
 check "a folder inside the plugin is refused (exit 2)" '[ "$rc" -eq 2 ]'

@@ -139,7 +139,17 @@ check "public remote with an extra file in state/ is refused" '[ "$rc" -eq 1 ]'
 with_vis PUBLIC 'https://github.com/jane/leaky.git' "$sha_reverted"
 check "public remote with a filled commit in the history is refused" '[ "$rc" -eq 1 ]'
 
-# 4b. The Decision Board's private files never go to a public remote.
+# 4b. The Decision Board's and the Cost Board's private files never go to a public remote.
+git -C "$repo" checkout -q "$sha_pristine"
+printf '{"rows": []}\n' > "$repo/state/cost-board.json"
+printf '# Cost Board\n' > "$repo/state/cost-board.md"
+( cd "$repo" && git add -A && git commit -q -m "cost board outputs" )
+sha_board=$(git -C "$repo" rev-parse HEAD)
+git -C "$repo" checkout -q main
+with_vis PUBLIC 'https://github.com/jane/leaky.git' "$sha_board"
+check "public remote with Cost Board outputs in state/ is refused" '[ "$rc" -eq 1 ] && printf %s "$err" | grep -q "PUBLIC repo on GitHub"'
+with_vis PRIVATE 'https://github.com/jane/my-marshal.git' "$sha_board"
+check "private remote with Cost Board outputs passes" '[ "$rc" -eq 0 ]'
 with_vis PUBLIC 'https://github.com/jane/leaky.git' "$sha_question"
 check "public remote with a question file in state/questions/ is refused" '[ "$rc" -eq 1 ] && printf %s "$err" | grep -q "PUBLIC repo on GitHub"'
 with_vis PUBLIC 'https://github.com/jane/leaky.git' "$sha_question" "$sha_pristine"
@@ -184,7 +194,7 @@ check "private remote without a manifest passes" '[ "$rc" -eq 0 ]'
 mv "$work/manifest.hidden" "$repo/scripts/git-hooks/state-templates.manifest"
 
 # 8. Missing gh, lookup failures and unsupported hosts fail closed for private data.
-for private_sha in "$sha_question" "$sha_settings" "$sha_settings_gone"; do
+for private_sha in "$sha_question" "$sha_settings" "$sha_settings_gone" "$sha_board"; do
     with_vis fail 'https://github.com/jane/leaky.git' "$private_sha"
     check "unknown visibility refuses board data, including history" '[ "$rc" -eq 1 ]'
     with_vis PUBLIC 'https://gitlab.com/jane/leaky.git' "$private_sha"

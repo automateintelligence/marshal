@@ -11,8 +11,8 @@
 #      Without the manifest, any state/ file counts as different (fails closed). Any file that is
 #      not a template counts too, such as the Decision Board's question files in state/questions/.
 #   3. GitHub reports the remote repo as PUBLIC and a commit being pushed holds config/marshal.json
-#      (the workspace settings: the owner's name and projects). Only config/marshal.example.json
-#      may go to a public repo.
+#      (the workspace settings: the owner's name and projects, and the Cost Board's subscription
+#      figures). Only config/marshal.example.json may go to a public repo.
 #
 # The visibility check needs the GitHub CLI (gh). If it cannot confirm privacy, including
 # missing gh, lookup failures and other hosting services, private content is refused. Local
@@ -136,7 +136,7 @@ if [ "$settings" -eq 1 ]; then
     {
         echo "PUSH REFUSED (Marshal privacy guard)."
         echo "$norm is $remote_description, and a commit being pushed holds $SETTINGS_REL,"
-        echo "the workspace settings (your name and your projects)."
+        echo "the workspace settings (your name, your projects and any subscription figures)."
         echo "Make that repo private on GitHub, or push to a different PRIVATE repo."
     } >&2
     exit 1
