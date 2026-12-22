@@ -2,10 +2,11 @@
 # Create a new Marshal workspace: your own folder, and your own git repository, holding Marshal's
 # rules (CLAUDE.md), docs/ and state/ templates. /marshal:init runs this.
 #
-# Usage: init-workspace.sh FOLDER [--with-usage] [--with-bus]
+# Usage: init-workspace.sh FOLDER [--with-usage] [--with-bus] [--with-cost-board]
 #   FOLDER         where the workspace goes (created if needed; a leading ~ is expanded)
 #   --with-usage   also copy the budget recorder (scripts/usage/)
 #   --with-bus     also copy the optional bus for several Marshals (scripts/bus/, docs/specs/, .claude/settings.json)
+#   --with-cost-board  also copy the Cost Board (usage and estimated cost per session per day) and its settings
 #
 # What it does: copies the template files from this plugin (or checkout) into FOLDER, never
 # overwriting a file that is already there; runs git init when FOLDER is not a repository (no
@@ -21,16 +22,18 @@ src_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 folder=''
 with_usage=0
 with_bus=0
+with_cost_board=0
 for arg in "$@"; do
     case "$arg" in
         --with-usage) with_usage=1 ;;
         --with-bus) with_bus=1 ;;
-        -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+        --with-cost-board) with_cost_board=1 ;;
+        -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
         -*) echo "unknown argument: $arg" >&2; exit 1 ;;
         *) [ -z "$folder" ] || { echo "only one folder allowed" >&2; exit 1; }; folder=$arg ;;
     esac
 done
-[ -n "$folder" ] || { echo "usage: init-workspace.sh FOLDER [--with-usage] [--with-bus]" >&2; exit 1; }
+[ -n "$folder" ] || { echo "usage: init-workspace.sh FOLDER [--with-usage] [--with-bus] [--with-cost-board]" >&2; exit 1; }
 
 case "$folder" in
     "~") folder=$HOME ;;
@@ -68,25 +71,40 @@ copy_file() {
     echo "copied $rel"
 }
 
-# copy_tree DIR [EXCLUDED-SUBDIR]: every file under DIR, minus compiled Python and the excluded subfolder.
+# copy_tree DIR [EXCLUDED-PATTERN]: every file under DIR, minus compiled Python and the paths matching the pattern.
 copy_tree() {
-    (cd "$src_root" && find "$1" -type f ! -name '*.pyc' ! -path '*/__pycache__/*' ${2:+! -path "$2/*"} | LC_ALL=C sort) |
+    (cd "$src_root" && find "$1" -type f ! -name '*.pyc' ! -path '*/__pycache__/*' ${2:+! -path "$2"} | LC_ALL=C sort) |
         while IFS= read -r rel; do copy_file "$rel"; done
 }
 
 copy_file CLAUDE.md
 copy_file GLOSSARY.md
 copy_file .gitignore
-copy_tree docs docs/specs
+copy_tree docs 'docs/specs/*'
 copy_tree state
 copy_tree scripts/git-hooks
 copy_file scripts/install-git-hooks.sh
 copy_file scripts/install-worker-rules.sh
-if [ "$with_usage" -eq 1 ]; then copy_tree scripts/usage; fi
+# The Cost Board lives in scripts/usage/ too, but has its own flag (it needs settings, not cron).
+if [ "$with_usage" -eq 1 ]; then copy_tree scripts/usage '*cost?board*'; fi
 if [ "$with_bus" -eq 1 ]; then
     copy_tree scripts/bus
     copy_tree docs/specs
     copy_file .claude/settings.json
+fi
+if [ "$with_cost_board" -eq 1 ]; then
+    copy_file scripts/usage/cost_board.py
+    copy_file scripts/usage/test_cost_board.py
+    copy_tree scripts/usage/fixtures/cost-board
+    copy_file scripts/marshal/settings.py
+    copy_file config/marshal.example.json
+    copy_file docs/specs/2026-12-09-cost-board.md
+    if [ -e "$target/config/marshal.json" ]; then
+        echo "kept   config/marshal.json (already there)"
+    else
+        cp "$target/config/marshal.example.json" "$target/config/marshal.json"
+        echo "copied config/marshal.json (EXAMPLE values: set your name and time zone)"
+    fi
 fi
 
 if [ ! -e "$target/.git" ]; then

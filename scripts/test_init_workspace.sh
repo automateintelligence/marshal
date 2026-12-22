@@ -75,6 +75,26 @@ check "--with-bus does not copy the recorder" '[ ! -e "$work/ws-bus/scripts/usag
 sh "$init" "$work/ws-bus" --with-usage > "$work/out" 2>&1
 check "adding a flag later keeps the earlier pieces and adds the new one" '[ -f "$work/ws-bus/scripts/bus/bus.py" ] && [ -f "$work/ws-bus/scripts/usage/statusline-sensor.sh" ]'
 
+# 5b. The Cost Board: its own flag, with the settings module and a settings file made from the example.
+check "--with-usage does not copy the Cost Board" '[ -z "$(find "$work/ws-usage" -name "*cost?board*")" ]'
+cost="$work/ws-cost"
+sh "$init" "$cost" --with-cost-board > "$work/out" 2>&1; rc=$?
+check "--with-cost-board exits 0" '[ "$rc" -eq 0 ]'
+for f in scripts/usage/cost_board.py scripts/usage/test_cost_board.py scripts/usage/fixtures/cost-board/config/marshal.json \
+         scripts/usage/fixtures/cost-board/state/usage.md scripts/marshal/settings.py config/marshal.example.json \
+         config/marshal.json docs/specs/2026-12-09-cost-board.md; do
+    check "--with-cost-board copied $f" '[ -f "$cost/$f" ]'
+done
+check "--with-cost-board does not copy the recorder or the bus" '[ ! -e "$cost/scripts/usage/usage-courier.sh" ] && [ ! -e "$cost/scripts/bus" ]'
+check "config/marshal.json starts as the example" 'cmp -s "$cost/config/marshal.json" "$root/config/marshal.example.json"'
+mkdir -p "$work/no-projects"
+python3 -I "$cost/scripts/usage/cost_board.py" --projects-dir "$work/no-projects" --since 2026-01-01 --until 2026-01-07 > "$work/out" 2>&1; rc=$?
+check "the copied Cost Board runs with the copied settings" '[ "$rc" -eq 0 ] && [ -f "$cost/state/cost-board.md" ]'
+printf 'MY SETTINGS\n' > "$cost/config/marshal.json"
+sh "$init" "$cost" --with-cost-board --with-usage > "$work/out" 2>&1; rc=$?
+check "running again keeps the owner's settings" '[ "$rc" -eq 0 ] && [ "$(cat "$cost/config/marshal.json")" = "MY SETTINGS" ] && grep -q "kept   config/marshal.json" "$work/out"'
+check "both flags give both pieces" '[ -f "$cost/scripts/usage/usage-courier.sh" ] && [ -f "$cost/scripts/usage/cost_board.py" ]'
+
 # 6. Refusals.
 sh "$init" "$root/inside-the-plugin" > "$work/out" 2>&1; rc=$?
 check "a folder inside the plugin is refused (exit 2)" '[ "$rc" -eq 2 ]'

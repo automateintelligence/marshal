@@ -96,7 +96,7 @@ OpenAI Codex: not supported yet. See [ROADMAP.md](https://github.com/automateint
 Your filled-in `state/` holds notes about your work. It must live only in your own PRIVATE repo.
 
 - Make your own private repo (install step 5, or the template route). Never fork the public Marshal repo for your workspace: a fork of a public repo is public. Never push your filled-in `state/` to the public Marshal repo.
-- `/marshal:init` makes a fresh repo with no history and no remote, and installs a git `pre-push` guard (`scripts/git-hooks/pre-push`; template users run `sh scripts/install-git-hooks.sh`). The guard refuses any push to github.com/automateintelligence/marshal (https or ssh, with or without `.git`). It also refuses a push to any repo GitHub reports as public when `state/` differs from the shipped templates. That check needs the `gh` CLI; without `gh` the guard blocks only the public Marshal repo and prints a warning.
+- `/marshal:init` makes a fresh repo with no history and no remote, and installs a git `pre-push` guard (`scripts/git-hooks/pre-push`; template users run `sh scripts/install-git-hooks.sh`). The guard refuses any push to github.com/automateintelligence/marshal (https or ssh, with or without `.git`). It also refuses a push to any repo GitHub reports as public when `state/` differs from the shipped templates, or `config/marshal.json` (your settings) is in the push. That check needs the `gh` CLI; without `gh` the guard blocks only the public Marshal repo and prints a warning.
 - In the public Marshal repo, a GitHub Actions check (`.github/workflows/guard-state.yml`) fails any pull request that changes `state/` unless it carries the `template-change` label.
 
 ## Optional: permanent worker rules, Codex second opinion
@@ -112,7 +112,7 @@ Your filled-in `state/` holds notes about your work. It must live only in your o
 | `tmux` | Marshal reads other sessions' screens (`tmux capture-pane`) and can message them |
 | `git` and the `gh` CLI (logged in: `gh auth login`) | state is committed and pushed to your private repo; PRs and issues are read with `gh`; the push guard asks `gh` whether a repo is public |
 | `sh`, `awk`, `sed`, `grep` | the plugin's SessionStart hook and `/marshal:init` (POSIX, no other dependencies) |
-| `python3` | the tests, and the optional bus |
+| `python3` | the tests, the optional bus, and the optional Cost Board (3.10 or newer) |
 | `jq`, GNU `date`, `flock`, `cron` | the optional usage recorder (hourly budget reading) |
 | Codex CLI (optional) | a second opinion before Marshal decides for you (`state/checklist.md` section 12) |
 
@@ -181,12 +181,15 @@ docs/LICENSE-ponytail.txt  MIT license of Ponytail, which the "Writing code" rul
 docs/example-global-CLAUDE.md  example personal ~/.claude/CLAUDE.md (edit)
 docs/codex-without-sandbox.md  running Codex where its sandbox cannot start
 docs/usage-recorder-spec.md   why the budget recorder works the way it does
-docs/specs/               design of the optional bus
+docs/specs/               design of the optional bus and of the Cost Board
 state/                    everything Marshal knows (templates with one EXAMPLE line each)
   checklist.md              the loop: budget gate, repo scan, needs-you, sessions, hygiene, reporting
   sessions.md priorities.md decisions.md watch.md budget.md usage.md loop-log.md
   projects.md repos.md incidents.md morning-brief-template.md bus.md
 scripts/usage/            hourly budget reading from the statusline (no model call), with tests
+  cost_board.py           OPTIONAL Cost Board: usage and estimated cost per session per day, with tests
+scripts/marshal/settings.py   reads config/marshal.json, your workspace's settings
+config/marshal.example.json   every settings key, with example values
 scripts/bus/              OPTIONAL: messages between several Marshals through one GitHub issue, with tests
 scripts/session-start-worker-rules.sh  the hook's script: prints the worker rules as JSON, nothing if ~/.claude/CLAUDE.md already has them
 scripts/init-workspace.sh      what /marshal:init runs: copies the templates, git init, installs the push guard
@@ -209,12 +212,14 @@ scripts/install-user-skills.sh   copy the vetted skills into ~/.claude/skills (t
   `docs/usage-recorder-spec.md`. Without it, Marshal asks you to paste `/usage` at most once a day and runs in the LIGHT tier.
 - **Skills.** The plugin ships them as `/marshal:handoff`, `/marshal:grilling`, `/marshal:grill-with-docs` and `/marshal:domain-modeling`. In a template clone without the plugin, `scripts/install-user-skills.sh` copies the skills in `.claude/skills/` into `~/.claude/skills` so they work in every project.
 - **Bus.** Only if you run more than one Marshal (say, laptop and server). See `scripts/bus/README.md`.
+- **Cost Board.** Shows which sessions use your weekly limit: tokens and an estimate at API list prices for each session and day, read from the transcripts on this machine. Add it with `/marshal:init <same folder>` (answer yes) or `scripts/init-workspace.sh <folder> --with-cost-board`, set your time zone and name in `config/marshal.json`, then run `python3 scripts/usage/cost_board.py` (Python 3.10 or newer; it writes `state/cost-board.md`). Without the budget recorder, add `--since` and `--until` dates. The prices in the example settings are Anthropic's public list prices with the date they were read: check them. A Plan $ column, scaled to your subscription, appears after `--calibrate`. It has its own flag, not `--with-usage`, because it needs a settings file and none of the recorder's `jq`, `cron` or statusline setup. Details: `docs/specs/2026-12-09-cost-board.md`. A workspace made earlier keeps its old push guard; to also guard `config/marshal.json`, copy the new `scripts/git-hooks/pre-push` into it and run `sh scripts/install-git-hooks.sh --force`.
 - **Adding the recorder or the bus to a workspace made by `/marshal:init`:** run `/marshal:init <same folder>` again and answer yes. It copies only the missing files and never overwrites yours (`scripts/init-workspace.sh <folder> --with-usage` or `--with-bus` does the same from a shell).
 
 ## Tests
 
 ```
 python3 -I scripts/usage/test_usage_recorder.py
+python3 -I scripts/usage/test_cost_board.py
 python3 -I scripts/bus/test_bus.py
 sh scripts/test_install_worker_rules.sh
 sh scripts/test_session_start_hook.sh

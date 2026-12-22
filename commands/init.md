@@ -10,17 +10,18 @@ Requested folder: `$ARGUMENTS`
 
 1. **Folder.** If the requested folder is empty, ask the owner where to put it and suggest `~/marshal`. If the folder text contains shell metacharacters (`;`, `|`, `&`, backticks, `$(`), refuse it and say why.
 
-2. **Optional pieces.** Ask two questions in plain words, yes/no, recommended answer first, with the consequence of each:
+2. **Optional pieces.** Ask three questions in plain words, yes/no, recommended answer first, with the consequence of each:
    - Copy the budget recorder (`--with-usage`)? Recommend no for now: it needs `jq`, GNU `date`, `flock` and a cron line to be useful. Without it Marshal asks the owner to paste `/usage` about once a day. Running this command again later with the flag adds it without touching files already there.
    - Copy the bus (`--with-bus`)? Recommend no unless the owner runs more than one Marshal.
+   - Copy the Cost Board (`--with-cost-board`)? Recommend yes if the owner wants to see which sessions use the weekly limit. It needs only Python 3.10 or newer, installs and schedules nothing, and adds `config/marshal.json` with example values: ask for their name and time zone (an IANA name such as `Europe/Berlin`) and set them there. Without the budget recorder they must give it dates (`--since`, `--until`). No means no per-session report; it can be added later.
 
 3. **Create it.** Run, with the folder in quotes and the flags the owner chose:
 
    ```bash
-   sh "${CLAUDE_PLUGIN_ROOT}/scripts/init-workspace.sh" "<folder>" [--with-usage] [--with-bus]
+   sh "${CLAUDE_PLUGIN_ROOT}/scripts/init-workspace.sh" "<folder>" [--with-usage] [--with-bus] [--with-cost-board]
    ```
 
-   The script copies the templates (never overwriting an existing file), runs `git init` (a fresh repository: no history, no remote), and installs a `pre-push` guard that refuses pushes to the public Marshal repo and to any public GitHub repo once `state/` is filled in. If it exits non-zero, show its message to the owner and stop. Do not work around a refusal.
+   The script copies the templates (never overwriting an existing file), runs `git init` (a fresh repository: no history, no remote), and installs a `pre-push` guard that refuses pushes to the public Marshal repo and to any public GitHub repo once `state/` is filled in or `config/marshal.json` is committed. If it exits non-zero, show its message to the owner and stop. Do not work around a refusal.
 
 4. **Fill in the placeholders.** In the new folder, list them with `grep -rn '{{' CLAUDE.md state docs`. Interview the owner one question at a time (plain language, each answer a short a/b or a typed fact) and edit the files in the new folder. The ones that matter most are in `CLAUDE.md`: the owner's name, timezone, daily schedule, weekly-limit reset time and project ranking. Then: delete the EXAMPLE rows in every `state/` file, set the project codes in `docs/naming.md`, and delete the TEMPLATE comment at the top of `CLAUDE.md`.
 
