@@ -2,11 +2,15 @@
 
 Every session gets a name of this shape, and Marshal always says sessions this way (never "session 6"):
 
-    [PROJECT] INTENT: what it is for -where
+    [PROJECT] what it is for -where
 
-Example: `[PROJECTA] DEPLOY: scoring changes to the test server -srv`
+Example: `[PROJECTA] scoring changes on the test server -srv`
 
-The project codes, intent words and location tags below are EXAMPLES. Edit the tables to fit your projects,
+No intent word: one session plans, builds, reviews and deploys, so a PLAN, BUILD or DEPLOY label soon goes
+wrong. Exception: a session that really is research keeps `RESEARCH:` (example:
+`[PROJECTB] RESEARCH: which queue library to use -local`).
+
+The project codes and location tags below are EXAMPLES. Edit the tables to fit your projects,
 then keep them stable: Marshal and every session use them.
 
 ## Project codes (the bracket)
@@ -18,21 +22,7 @@ then keep them stable: Marshal and every session use them.
 | PROJECTC | ProjectC (a side project) | project-c |
 | MSL | Marshal itself | marshal |
 
-## Intent words (one only)
-
-| Word | Means |
-|---|---|
-| PLAN | decide what to build and how; produces a spec or plan, no code |
-| BUILD | write new code or features |
-| FIX | repair a bug or failed thing |
-| DEPLOY | put something live on a server |
-| REVIEW | check someone else's work or a plan |
-| RESEARCH | find something out; produces a written answer |
-| RUN | babysit a long job or experiment |
-| OPS | server, backup, account or admin chores |
-| CLEAN | tidy up half-finished work, branches or sessions |
-
-The part after the colon is plain words, under about 8 words, no codes.
+The part after the bracket is plain words, under about 8 words, no codes.
 
 ## Location tag (the part after the last hyphen)
 
@@ -51,7 +41,6 @@ tag with a hyphen.
 
 ## Rules
 
-- Name a session in its first minute. Rename it when its job changes (a session that did PLAN and moves to BUILD gets a new name).
-- If you cannot pick one intent word, the session is doing two jobs: split it.
+- Name a session in its first minute. Rename it when what it is for changes.
 - Marshal puts the full session id in `state/sessions.md` only, never in what it tells the owner.
 - Marshal may rename sessions to match this convention (reversible; titles only).

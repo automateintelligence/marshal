@@ -22,14 +22,14 @@ This picture says it all.  We launched Marshal at the beginning of November, 202
 
 Marshal has two parts:
 
-1. **The plugin** (installed from the marketplace into Claude Code). It goes to EVERY session you run, in any repo: a SessionStart hook hands each session the worker rules in `docs/worker-rules.md` (how to ask you questions, review loops, reporting, naming, no flaky tests), so you do not edit `~/.claude/CLAUDE.md`. It also carries four skills written by Matt Pocock and copied unmodified from his repo [mattpocock/skills](https://github.com/mattpocock/skills) (MIT): `/marshal:handoff`, `/marshal:grilling`, `/marshal:grill-with-docs` and `/marshal:domain-modeling`; see Credits. It adds the command `/marshal:init` that creates your workspace.
+1. **The plugin** (installed from the marketplace into Claude Code). It goes to EVERY session you run, in any repo: a SessionStart hook hands each session the worker rules in `docs/worker-rules.md` (how to ask you questions, spec before building, small code changes, review loops, reporting, naming, no flaky tests), so you do not edit `~/.claude/CLAUDE.md`. It also carries four skills written by Matt Pocock and copied unmodified from his repo [mattpocock/skills](https://github.com/mattpocock/skills) (MIT): `/marshal:handoff`, `/marshal:grilling`, `/marshal:grill-with-docs` and `/marshal:domain-modeling`; see Credits. It adds the command `/marshal:init` that creates your workspace.
 2. **Your Marshal workspace.** Your own repo, PRIVATE, holding `CLAUDE.md`, `state/` and `docs/` for the Marshal session itself. Create it with `/marshal:init`, or use the public Marshal repo (github.com/automateintelligence/marshal) as a template.
 
 ## How it works day to day
 
 An example from the owner who built it, who runs three to seven projects at once.
 
-- **The setup.** Each project has one or more Claude Code sessions in tmux on a dev server, named like `[PROJ] PLAN: video pipeline -server`. One more session is Marshal. The owner mostly talks to Marshal, from the terminal or a phone, and only drops into a project session when they want to.
+- **The setup.** Each project has one or more Claude Code sessions in tmux on a dev server, named like `[PROJ] video pipeline -server`. One more session is Marshal. The owner mostly talks to Marshal, from the terminal or a phone, and only drops into a project session when they want to.
 - **The rhythm.** Every 30 minutes Marshal checks every session; every hour it runs its checklist. When a session finishes something, asks a question or goes quiet, Marshal finds out and acts.
 - **Saving time.** Easy calls Marshal makes itself, inside fences the owner set (nothing merged to main, nothing live, no loosened checks), and records each one where the owner can reverse it. Harder calls get a second opinion from Codex first. Only real decisions reach the owner, one short numbered list, in project priority order, answerable as "1a 2y 3n". Marshal never stacks a new question on an unanswered one, so the owner is not interrupted.
 - **Pacing the weekly limit.** Marshal reads usage every hour and keeps to a daily share (about one seventh of the week per day). When a day runs hot it parks the lowest-priority work at a safe point; when the week is ending with budget left, it gives sessions more room so the limit is used, not wasted. Long experiments keep running through any stop.
@@ -70,7 +70,7 @@ An example from the owner who built it, who runs three to seven projects at once
 6. Start Marshal in that folder with Remote Control (`<where>` is `local`, `wsl`, `srv` or `cloud`), then paste the two loop prompts from [The two loops](https://github.com/automateintelligence/marshal#the-two-loops):
 
    ```
-   cd ~/marshal && claude --remote-control '[MSL] OPS: Marshal -<where>'
+   cd ~/marshal && claude --remote-control '[MSL] Marshal -<where>'
    ```
 
 Template route, instead of steps 4 and 5 (the public Marshal repo is the template; the plugin from steps 1 to 3 still gives every session the worker rules):
@@ -82,7 +82,7 @@ cd my-marshal && sh scripts/install-git-hooks.sh
 
 Then follow [Without the plugin](https://github.com/automateintelligence/marshal#without-the-plugin-use-this-repo-as-a-template) from step 2.
 
-Then start your other sessions in tmux windows and name them per `docs/naming.md` (`[PROJECTA] BUILD: login page -srv`). Marshal finds them with `tmux ls`.
+Then start your other sessions in tmux windows and name them per `docs/naming.md` (`[PROJECTA] login page -srv`). Marshal finds them with `tmux ls`.
 Let Marshal read tmux without asking each time: add read-only rules to your Claude Code permission settings, for example
 `Bash(tmux ls*)`, `Bash(tmux list-windows *)` and `Bash(tmux capture-pane *)`. Leave `tmux send-keys` (how it messages
 a session) on ask until you trust it.
@@ -174,9 +174,10 @@ CLAUDE.md                 Marshal's rules (template: fill the placeholders)
 GLOSSARY.md               Marshal's own terms
 docs/RESUME.md            how to pick Marshal back up after a restart
 docs/decision-format.md   how Marshal asks you things (1a 2y 3n)
-docs/naming.md            how sessions are named: [PROJECT] INTENT: what -where
+docs/naming.md            how sessions are named: [PROJECT] what it is for -where
 docs/owner-agent-workflow.md  your model/effort router and review rules (example, edit)
 docs/worker-rules.md      the rules block every monitored session carries
+docs/LICENSE-ponytail.txt  MIT license of Ponytail, which the "Writing code" rules are adapted from
 docs/example-global-CLAUDE.md  example personal ~/.claude/CLAUDE.md (edit)
 docs/codex-without-sandbox.md  running Codex where its sandbox cannot start
 docs/usage-recorder-spec.md   why the budget recorder works the way it does
@@ -269,3 +270,4 @@ These cost real time. Marshal's rules in `CLAUDE.md` and `state/checklist.md` al
 ## Credits
 
 - **Matt Pocock** wrote the four skills Marshal ships: `grill-with-docs`, `grilling`, `domain-modeling` (with its `GLOSSARY-FORMAT.md` and `ADR-FORMAT.md`) and `handoff`. They come from his repository [github.com/mattpocock/skills](https://github.com/mattpocock/skills) and are copied unmodified under its MIT license, Copyright (c) 2026 Matt Pocock. The license text travels with the copies in `.claude/skills/LICENSE-mattpocock-skills.txt`, and `.claude/skills/SOURCES.md` records exactly which upstream folders each skill came from and when. The grilling approach (rounds of numbered questions with a recommended answer, keeping a glossary and decision records up to date as you go) is his. Marshal's only addition is the rule that every question stays answerable as y/n or a/b/c. If these skills help you, star and follow his repo; later versions land there first.
+- **DietrichGebert** wrote [Ponytail](https://github.com/DietrichGebert/ponytail). The "Writing code" section of the worker rules (`docs/worker-rules.md`) is adapted from it, reworded and cut down, under its MIT license, Copyright (c) 2026 DietrichGebert. The license text is in `docs/LICENSE-ponytail.txt`.

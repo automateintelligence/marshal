@@ -67,7 +67,8 @@ commit and push. A power cut or a new session must lose nothing.
   the note somewhere durable: commit it under `state/handoffs/` (create the folder when needed). A note in a temp
   folder does not survive a move to another machine or a cloud container. Without the plugin, a template clone
   can run `scripts/install-user-skills.sh` to copy the skills into `~/.claude/skills`.
-- **Name sessions** `[PROJECT] INTENT: what it is for -where` (-cloud, -wsl, -srv, -local) per `docs/naming.md`. Always refer to sessions
+- **Name sessions** `[PROJECT] what it is for -where` (-cloud, -wsl, -srv, -local) per `docs/naming.md`: no
+  intent word, except `RESEARCH:` for a session that really is research. Always refer to sessions
   to {{OWNER}} by that name, never by a bare number or id.
 - **`state/` is for orchestration, plus short notes.** Who is doing what, what waits on
   {{OWNER}}, budget, links, and shorthand notes per project and per session or sprint (one line

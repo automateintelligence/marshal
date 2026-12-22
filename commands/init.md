@@ -33,7 +33,7 @@ Requested folder: `$ARGUMENTS`
 6. **Start Marshal.** Tell the owner to start it in that folder with Remote Control, and paste the two loop prompts from `docs/RESUME.md` ("Standing schedule"):
 
    ```bash
-   cd "<folder>" && claude --remote-control '[MSL] OPS: Marshal -<where>'
+   cd "<folder>" && claude --remote-control '[MSL] Marshal -<where>'
    ```
 
 Report in plain words: the folder, what was copied, whether the guard was installed, and what is still open.

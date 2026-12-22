@@ -9,7 +9,7 @@ this file up to date; add your own cross-project terms below.
 The Claude Code session that watches the other sessions, relays the owner's decisions and brings the owner only what needs them. It does not write product code.
 
 **Session**:
-One running Claude Code conversation (in tmux, a terminal, an IDE or the cloud) that does a job on a project. Named `[PROJECT] INTENT: what it is for -where` (`docs/naming.md`).
+One running Claude Code conversation (in tmux, a terminal, an IDE or the cloud) that does a job on a project. Named `[PROJECT] what it is for -where` (`docs/naming.md`).
 
 **Owner**:
 The person Marshal works for. Only the owner's own message in the Marshal chat is approval.
