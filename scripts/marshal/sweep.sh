@@ -7,12 +7,12 @@
 # "# marshal-sweep <repo root>"). Each fire runs one headless Claude Code pass in the sweep's own
 # worktree (MARSHAL_SWEEP_WORKTREE, default ~/.cache/claude/marshal-sweep/<repo-id>/wt):
 #   claude -p "<scripts/marshal/sweep-prompt.md>" --model sonnet --settings scripts/marshal/sweep-settings.json \
-#     --setting-sources project,local
+#     --setting-sources "" --permission-mode default --strict-mcp-config --disable-slash-commands
 # Blocks of the prompt file that start with a line "<!-- DISABLED-IN-PUBLIC" and end with a line
 # holding "-->" are left out of what claude receives (features the public plugin ships switched off).
-# --setting-sources project,local keeps your user settings (~/.claude/settings.json, whose allow
-# rules would add to the sweep's own) out of the headless run. To load them too, which widens what
-# the sweep may do to whatever they allow, set MARSHAL_SWEEP_SETTING_SOURCES=user,project,local.
+# --setting-sources "" excludes ambient user/project/local permissions. A deny-only policy hook
+# bounds all tool calls; --permission-mode default keeps normal permission checks enabled.
+# MARSHAL_SWEEP_SETTING_SOURCES explicitly opts into ambient settings and can widen this boundary.
 # The run's TZ is the owner's time zone ("timezone" in config/marshal.json), so `date` is local.
 # The worktree is detached at github/main, made on first use from the shared .git, and before each
 # pass or flush fetched and reset to github/main exactly (anything an earlier pass left there is
@@ -66,7 +66,7 @@
 # program), MARSHAL_SWEEP_LOG, MARSHAL_SWEEP_TIMEOUT, MARSHAL_SWEEP_CACHE,
 # MARSHAL_SWEEP_WORKTREE, MARSHAL_SWEEP_FLUSH_AFTER, MARSHAL_PRECHECK_TIMEOUT. Setting:
 # MARSHAL_SWEEP_SETTING_SOURCES (see above).
-# Needs: claude, git, flock, timeout, python3, and config/marshal.json with "timezone".
+# Needs: Claude Code >=2.1.295, git, flock, timeout, Python >=3.10, and config/marshal.json with "timezone".
 set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -85,7 +85,7 @@ messages="$cache/pending-messages" # written by scripts/marshal/pending-message.
 wt="${MARSHAL_SWEEP_WORKTREE:-$cache/wt}"
 flush_after="${MARSHAL_SWEEP_FLUSH_AFTER:-3300}"
 precheck_limit="${MARSHAL_PRECHECK_TIMEOUT:-120}"
-setting_sources="${MARSHAL_SWEEP_SETTING_SOURCES:-project,local}"
+setting_sources="${MARSHAL_SWEEP_SETTING_SOURCES:-}"
 
 mkdir -p "$(dirname "$log")" || exit 1
 exec >>"$log" 2>&1
@@ -105,7 +105,7 @@ if [ ! -s "$prompt_file" ] || [ ! -s "$settings" ]; then
   echo "$(stamp) fire-failed reason=missing-prompt-or-settings"
   exit 1
 fi
-if ! [[ "$setting_sources" =~ ^(user|project|local)(,(user|project|local))*$ ]]; then
+if [ -n "$setting_sources" ] && ! [[ "$setting_sources" =~ ^(user|project|local)(,(user|project|local))*$ ]]; then
   echo "$(stamp) fire-failed reason=bad-setting-sources MARSHAL_SWEEP_SETTING_SOURCES=$setting_sources"
   exit 1
 fi
@@ -227,10 +227,26 @@ if [ "$n" -gt 0 ]; then
 
 $n message(s) for the live Marshal could not be delivered on an earlier fire. Before anything else, run \`scripts/marshal/pending-message.sh list\`, send each one with SendMessage, and run \`scripts/marshal/pending-message.sh done <name>\` for a message only after SendMessage confirms it was delivered."
 fi
+# The policy hook must block on errors and timeouts (supported since Claude Code 2.1.295).
+version="$(timeout -k 2 10 "$claude_bin" --version </dev/null 9>&-)"
+if ! python3 -I - "$version" <<'PY'
+import re
+import sys
+m = re.match(r"^(\d+)\.(\d+)\.(\d+)\b", sys.argv[1])
+sys.exit(0 if m and tuple(map(int, m.groups())) >= (2, 1, 295) else 1)
+PY
+then
+  echo "$(stamp) fire-failed reason=unsupported-claude-version need=2.1.295"
+  rm -f "$cache/snapshot.json"
+  exit 1
+fi
 # The prompt without its disabled blocks (see the header).
 prompt="$(awk '/^<!-- DISABLED-IN-PUBLIC/ { skip = 1 } !skip { print } skip && /-->/ { skip = 0 }' "$prompt_file")"
+export MARSHAL_SWEEP_ROOT="$wt" MARSHAL_SWEEP_GUARD="$here/sweep-guard.py"
 (cd "$wt" && TZ="$zone" timeout -k 30 "$limit" "$claude_bin" -p "$prompt"$'\n\n'"$facts" \
-  --model sonnet --settings "$settings" --setting-sources "$setting_sources" </dev/null 9>&-)
+  --model sonnet --settings "$settings" --setting-sources "$setting_sources" \
+  --permission-mode default --strict-mcp-config --disable-slash-commands \
+  --tools Read,Glob,Grep,Edit,Bash,SendMessage,ListAgents </dev/null 9>&-)
 rc=$?
 # A failed pass may not have handled the change: drop the snapshot so the next fire runs claude.
 [ "$rc" -eq 0 ] || rm -f "$cache/snapshot.json"

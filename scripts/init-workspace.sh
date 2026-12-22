@@ -93,7 +93,7 @@ if [ "$with_bus" -eq 1 ]; then
     copy_file .claude/settings.json
 fi
 if [ "$with_sweep" -eq 1 ]; then
-    for f in precheck.py sweep.sh sweep-cron.sh sweep-prompt.md sweep-settings.json commit-state.sh \
+    for f in precheck.py sweep.sh sweep-cron.sh sweep-prompt.md sweep-settings.json sweep-guard.py commit-state.sh \
              pending-message.sh settings.py test_precheck.py test_sweep.py test_settings.py; do
         copy_file "scripts/marshal/$f"
     done

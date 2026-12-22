@@ -8,6 +8,7 @@ import fcntl
 import json
 import os
 import shutil
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -23,6 +24,7 @@ FILES = (
     "sweep-cron.sh",
     "sweep-prompt.md",
     "sweep-settings.json",
+    "sweep-guard.py",
     "commit-state.sh",
     "precheck.py",
     "pending-message.sh",
@@ -53,9 +55,20 @@ esac
 
 FAKE_CLAUDE = r"""#!/usr/bin/env python3
 import json, os, subprocess, sys, time
+if sys.argv[1:] == ["--version"]:
+    print(os.environ.get("FAKE_CLAUDE_VERSION", "2.1.312 (Claude Code)"))
+    sys.exit(0)
 d = os.environ["FAKE_CLAUDE_DIR"]
 with open(os.path.join(d, "calls.jsonl"), "a") as fh:
     fh.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd()}) + "\n")
+if os.environ.get("FAKE_CLAUDE_POLICY_INPUT"):
+    settings = json.load(open(sys.argv[sys.argv.index("--settings") + 1]))
+    hook = settings["hooks"]["PreToolUse"][0]["hooks"][0]
+    event = {"cwd": os.getcwd(), "tool_name": "Bash",
+             "tool_input": {"command": os.environ["FAKE_CLAUDE_POLICY_INPUT"]}}
+    checked = subprocess.run(["sh", "-c", hook["command"]], input=json.dumps(event),
+                             capture_output=True, text=True, check=True)
+    open(os.path.join(d, "policy.json"), "w").write(checked.stdout or "{}")
 open(os.path.join(d, "started"), "w").close()
 # FAKE_CLAUDE_WRITE: append that line to state/loop-log.md and commit it, as a real pass would
 # (a failed commit is recorded, not fatal: the pass still exits 0). FAKE_CLAUDE_EDIT_ONLY: append
@@ -411,6 +424,30 @@ class FakeSweep(Repo):
 
 
 class SweepTests(FakeSweep):
+    def test_configured_hook_runs_with_the_actual_worktree_and_guard_path(self):
+        self.assertEqual(self.sweep(FAKE_CLAUDE_POLICY_INPUT="date").returncode, 0, read(self.log))
+        self.assertEqual(json.loads(read(os.path.join(self.fake_dir, "policy.json"))), {})
+        self.assertEqual(self.sweep(FAKE_CLAUDE_POLICY_INPUT="cat .env").returncode, 0, read(self.log))
+        decision = json.loads(read(os.path.join(self.fake_dir, "policy.json")))
+        self.assertEqual(decision["hookSpecificOutput"]["permissionDecision"], "deny")
+
+    def test_old_claude_cannot_run_without_fail_closed_hook_support(self):
+        r = self.sweep(FAKE_CLAUDE_VERSION="2.1.294 (Claude Code)")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(self.calls(), [])
+        self.assertIn("unsupported-claude-version", read(self.log))
+
+    def test_headless_run_excludes_ambient_permissions_and_extra_tools(self):
+        r = self.sweep()
+        self.assertEqual(r.returncode, 0, read(self.log))
+        argv = self.calls()[0]["argv"]
+        self.assertEqual(argv[argv.index("--setting-sources") + 1], "")
+        self.assertEqual(argv[argv.index("--permission-mode") + 1], "default")
+        self.assertIn("--strict-mcp-config", argv)
+        self.assertIn("--disable-slash-commands", argv)
+        self.assertEqual(set(argv[argv.index("--tools") + 1].split(",")),
+                         {"Read", "Glob", "Grep", "Edit", "Bash", "SendMessage", "ListAgents"})
+
     def test_default_cache_is_separate_for_independent_repositories(self):
         self.env.pop("MARSHAL_SWEEP_CACHE")
         other = os.path.join(self.tmp, "second")
@@ -449,7 +486,13 @@ class SweepTests(FakeSweep):
                 "--settings",
                 self.script("sweep-settings.json"),
                 "--setting-sources",
-                "project,local",
+                "",
+                "--permission-mode",
+                "default",
+                "--strict-mcp-config",
+                "--disable-slash-commands",
+                "--tools",
+                "Read,Glob,Grep,Edit,Bash,SendMessage,ListAgents",
             ],
         )
         self.assertEqual(call["cwd"], self.wt)  # the sweep's own worktree
@@ -545,7 +588,7 @@ class SweepTests(FakeSweep):
                     self.assertEqual(r.returncode, 0, read(self.log))
                     argv = self.calls()[-1]["argv"]
                     self.assertEqual(
-                        argv[argv.index("--setting-sources") + 1], "project,local"
+                        argv[argv.index("--setting-sources") + 1], ""
                     )
                     continue
                 self.assertNotEqual(r.returncode, 0)
@@ -554,7 +597,7 @@ class SweepTests(FakeSweep):
 
     def test_the_run_gets_the_owners_time_zone_and_no_settings_means_no_run(self):
         probe = os.path.join(self.tmp, "bin", "claude-tz")
-        write(probe, '#!/bin/sh\necho "$TZ" > "$FAKE_CLAUDE_DIR/tz"\n', 0o755)
+        write(probe, '#!/bin/sh\nif [ "$1" = --version ]; then echo "2.1.312 (Claude Code)"; exit 0; fi\necho "$TZ" > "$FAKE_CLAUDE_DIR/tz"\n', 0o755)
         self.assertEqual(
             self.sweep(MARSHAL_SWEEP_CLAUDE=probe).returncode, 0, read(self.log)
         )
@@ -976,6 +1019,14 @@ class PendingMessageTests(Repo):
 
 
 class PromptAndSettingsTests(unittest.TestCase):
+    def test_every_tool_call_has_a_deny_only_policy_guard(self):
+        settings = json.loads(read(os.path.join(here, "sweep-settings.json")))
+        hooks = settings.get("hooks", {}).get("PreToolUse", [])
+        self.assertTrue(hooks, "an allow list does not restrict built-in read-only commands")
+        self.assertEqual(hooks[0]["matcher"], "*")
+        self.assertIn("MARSHAL_SWEEP_GUARD", hooks[0]["hooks"][0]["command"])
+        self.assertEqual(hooks[0]["hooks"][0]["onFailure"], "block")
+
     def test_the_prompt_starts_with_the_readmes_sweep_prompt_word_for_word(self):
         self.assertTrue(
             read(os.path.join(here, "sweep-prompt.md")).startswith(OWNER_PROMPT + "\n")
@@ -1051,6 +1102,65 @@ class PromptAndSettingsTests(unittest.TestCase):
             "Bash(date --set *)",
         ):
             self.assertIn(denied, perms["deny"])
+
+
+class SweepGuardTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = os.path.join(self.tmp.name, "worktree")
+        self.home = os.path.join(self.tmp.name, "home")
+        os.makedirs(self.root)
+        os.makedirs(self.home)
+
+    def allowed(self, tool, payload):
+        guard = os.path.join(here, "sweep-guard.py")
+        self.assertTrue(os.path.isfile(guard), "missing fail-closed tool guard")
+        result = subprocess.run(
+            [sys.executable, "-I", guard],
+            input=json.dumps({"tool_name": tool, "tool_input": payload, "cwd": self.root}),
+            env=dict(os.environ, HOME=self.home, MARSHAL_SWEEP_ROOT=self.root),
+            capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = json.loads(result.stdout or "{}")
+        decision = output.get("hookSpecificOutput", {}).get("permissionDecision")
+        self.assertNotEqual(decision, "allow", "the guard must never grant permission")
+        return decision != "deny"
+
+    def test_allowed_operations_keep_the_normal_permission_check(self):
+        for command in ("date", "date -u", "git status", "git pull --rebase github main",
+                        "tmux capture-pane -e -p -t %1 -S -100", "tmux list-windows -a",
+                        "gh pr view 4 --repo acme/widgets --json title,body",
+                        shlex.join(["scripts/marshal/pending-message.sh", "save", "owner's text; $HOME"]),
+                        "scripts/marshal/commit-state.sh -m heartbeat state/loop-log.md"):
+            with self.subTest(command=command):
+                self.assertTrue(self.allowed("Bash", {"command": command}))
+        for tool, args in (("Read", {"file_path": "state/watch.md"}),
+                           ("Read", {"file_path": self.home + "/.claude/projects/a/b.jsonl"}),
+                           ("Edit", {"file_path": "state/loop-log.md"}),
+                           ("Grep", {"pattern": "hello"}), ("Glob", {"pattern": "state/*.md"}),
+                           ("ListAgents", {}), ("SendMessage", {"message": "hello"})):
+            self.assertTrue(self.allowed(tool, args), (tool, args))
+
+    def test_blocks_shell_and_tmux_command_chaining_and_unlisted_commands(self):
+        for command in ("cat .env", "env", "git status; id", "date > state/watch.md",
+                        "date $(id)", "tmux capture-pane -p -t %1 \\; kill-server",
+                        "tmux capture-pane -t %1", "gh pr view 4 --web", "python3 -c pass"):
+            with self.subTest(command=command):
+                self.assertFalse(self.allowed("Bash", {"command": command}))
+        self.assertFalse(self.allowed("Bash", {"command": "date", "run_in_background": True}))
+        self.assertFalse(self.allowed("Agent", {"prompt": "edit another file"}))
+        self.assertFalse(self.allowed("mcp__remote__anything", {}))
+
+    def test_blocks_secret_paths_escape_globs_and_symlinks(self):
+        for path in (".env", "config/login.env", self.home + "/.ssh/key", "../outside"):
+            with self.subTest(path=path):
+                self.assertFalse(self.allowed("Read", {"file_path": path}))
+        os.symlink(self.home, os.path.join(self.root, "outside"))
+        self.assertFalse(self.allowed("Read", {"file_path": "outside/private.txt"}))
+        self.assertFalse(self.allowed("Edit", {"file_path": "state/watch.md"}))
+        self.assertFalse(self.allowed("Glob", {"pattern": "../**"}))
+        self.assertFalse(self.allowed("Grep", {"path": self.home, "pattern": "secret"}))
 
 
 class CommitStateTests(Repo):

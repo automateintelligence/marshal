@@ -229,7 +229,7 @@ passed, or the precheck could not read everything, it starts one headless `claud
 `scripts/marshal/sweep-prompt.md` and the facts the precheck found. That pass writes only lines in `state/loop-log.md`
 and sends everything else to your live Marshal session by message. Details are in the header of each script.
 
-It needs: `claude`, `git`, `gh`, `tmux`, `python3`, `flock` and `timeout` (GNU coreutils), and cron.
+It needs: Claude Code 2.1.295 or later, `git`, `gh`, `tmux`, Python 3.10 or later, `flock` and `timeout` (GNU coreutils), and cron.
 
 Set it up in your workspace:
 
@@ -254,9 +254,12 @@ Set it up in your workspace:
 Remove it: `scripts/marshal/sweep-cron.sh uninstall` (only this workspace's line; every other crontab line stays).
 
 **What the headless run may do.** The run never gets `--dangerously-skip-permissions` or any other bypass. Its
-permissions are exactly the allow list in `scripts/marshal/sweep-settings.json`, and it runs with
-`--setting-sources project,local`, so your user settings (`~/.claude/settings.json`) and their allow rules do not
-apply. Anything not on the list is refused, since nobody is there to answer a prompt. By default it may:
+permissions come from `scripts/marshal/sweep-settings.json`. It runs with `--setting-sources ""` and
+`--permission-mode default`, so user, project and local settings cannot add permissions by default. It also disables
+skills and external MCP configurations and exposes only Read, Glob, Grep, Edit, Bash, ListAgents and SendMessage.
+A deny-only `PreToolUse` hook (`sweep-guard.py`) checks every tool call against the boundaries below, including
+commands Claude normally treats as implicitly read-only. It never approves calls or bypasses permission prompts;
+errors and timeouts block the tool call. Administrator-managed policy still applies. By default it may:
 
 - read files in its own worktree (a checkout of your workspace under `~/.cache/claude/marshal-sweep/<repo-id>/wt`) and in
   `~/.claude/projects` and `~/.claude/sessions` (session transcripts and records); never `~/.ssh`, `~/.aws`, `~/.gnupg`,
@@ -265,14 +268,19 @@ apply. Anything not on the list is refused, since nobody is there to answer a pr
   nothing else from the sweep's worktree and pushes to `github main`), plus `git pull --rebase github main`,
   `git status`, `git log --oneline -20` and `git diff --stat`;
 - save and list undelivered messages with `scripts/marshal/pending-message.sh`;
-- read tmux (`tmux capture-pane`, `tmux ls`, `list-sessions`, `list-windows -a`, `list-panes -a`), never `send-keys` or `kill-*`;
+- read tmux (`tmux capture-pane -p` (pane IDs, optional `-e`, `-J`, `-S`, `-E`), `tmux ls`, `list-sessions`, `list-windows -a`, `list-panes -a`), never `send-keys` or `kill-*`;
 - read GitHub with `gh pr list|view|checks`, `gh issue list|view`, `gh run list|view`;
 - run `date` and `date -u`;
 - use `ListAgents` and `SendMessage` to reach your live Marshal session.
 
-To widen it, edit `scripts/marshal/sweep-settings.json` yourself (for example add `Read(~/projects/**)` so it can read
-your project clones). To let your user settings apply too, which adds whatever they allow, set
-`MARSHAL_SWEEP_SETTING_SOURCES=user,project,local` in the crontab line.
+Bash calls must be single literal commands, without redirection, expansion, background execution or command
+chaining. Use single-quoted arguments for message text containing shell characters. GitHub browser-opening flags
+are refused.
+
+To widen it, edit both `scripts/marshal/sweep-settings.json` and the matching boundary in `sweep-guard.py` yourself.
+Setting `MARSHAL_SWEEP_SETTING_SOURCES=user,project,local` in the crontab line explicitly loads your ambient
+settings, including their permissions, plugins and hooks; those settings can disable the guard. The default
+isolated policy no longer applies after that opt-in.
 
 The sweep was built with a second job, restarting sessions that had compacted their context too often. The public
 sweep ships without it: those parts are commented out and marked `DISABLED-IN-PUBLIC: session restart`

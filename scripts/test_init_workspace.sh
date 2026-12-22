@@ -85,7 +85,7 @@ chmod +x "$work/bin/crontab"
 PATH="$work/bin:$PATH" sh "$init" "$work/ws-sweep" --with-sweep > "$work/out" 2>&1; rc=$?
 wss="$work/ws-sweep"
 check "--with-sweep exits 0" '[ "$rc" -eq 0 ]'
-for f in scripts/marshal/precheck.py scripts/marshal/sweep.sh scripts/marshal/sweep-cron.sh scripts/marshal/sweep-prompt.md \
+for f in scripts/marshal/precheck.py scripts/marshal/sweep.sh scripts/marshal/sweep-cron.sh scripts/marshal/sweep-prompt.md scripts/marshal/sweep-guard.py \
          scripts/marshal/sweep-settings.json scripts/marshal/commit-state.sh scripts/marshal/pending-message.sh \
          scripts/marshal/settings.py scripts/marshal/test_precheck.py scripts/marshal/test_sweep.py scripts/marshal/test_settings.py \
          scripts/sessions/input_box.py scripts/sessions/session_records.py scripts/sessions/test_input_box.py \

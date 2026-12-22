@@ -1,4 +1,15 @@
 {
+  "hooks": {
+    "PreToolUse": [{
+      "matcher": "*",
+      "hooks": [{
+        "type": "command",
+        "command": "python3 -I \"$MARSHAL_SWEEP_GUARD\"",
+        "timeout": 10,
+        "onFailure": "block"
+      }]
+    }]
+  },
   "permissions": {
     "defaultMode": "default",
     "disableBypassPermissionsMode": "disable",

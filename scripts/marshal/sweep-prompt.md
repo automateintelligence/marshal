@@ -29,3 +29,5 @@ The snapshot also lists the handoff-due rows (each marked restartable now or not
 11. If the section says the precheck failed, check what it lists as missing yourself (for open PRs, `gh pr list` and `gh pr view`); the rest of its snapshot still holds. If it says there are no facts at all, sweep as described above.
 12. The precheck's own "no change" lines in `state/loop-log.md` are written by `sweep.sh`; do not add or edit them.
 13. If the prompt ends with "Pending messages", deliver those first, as it says, before the rest of the pass.
+
+14. Use one literal Bash command at a time: no pipelines, redirections, substitutions or background jobs. Quote message arguments with single quotes (escape an embedded apostrophe by ending the quote, writing a double-quoted apostrophe, and reopening the quote). Capture panes with `tmux capture-pane -p -t %<pane-id>`; optional flags are `-e`, `-J`, `-S <line>` and `-E <line>`. Never pass tmux command separators. Use Read, Glob and Grep for files. Report a denied operation to Marshal.
