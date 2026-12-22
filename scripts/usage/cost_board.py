@@ -48,7 +48,10 @@ from zoneinfo import ZoneInfo
 # scripts/marshal/ goes on the path itself: `marshal` is a built-in module, and `python3 -I` does
 # not add the script's folder.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "marshal"))
-from settings import load_settings  # noqa: E402  # pyright: ignore[reportMissingImports]
+from settings import (  # noqa: E402  # pyright: ignore[reportMissingImports]
+    SettingsError,
+    load_settings,
+)
 
 UTC = timezone.utc  # noqa: UP017  (datetime.UTC needs Python 3.11)
 WEEK = timedelta(days=7)
@@ -181,7 +184,8 @@ def read_zone(settings: dict, where: Path) -> ZoneInfo:
 
 
 def read_config(root: Path) -> tuple[dict, ZoneInfo, dict]:
-    """(settings, time zone, the cost_board section). Raises ValueError saying what is wrong."""
+    """(settings, time zone, the cost_board section). Raises SettingsError or ValueError saying
+    what is wrong."""
     settings = load_settings(root)
     where = root / SETTINGS_REL
     zone = read_zone(settings, where)
@@ -369,7 +373,7 @@ def calibrate(args: argparse.Namespace, now: datetime) -> int:
     try:
         _, zone, section = read_config(root)
         prices = check_prices(section, root / SETTINGS_REL)
-    except ValueError as err:
+    except (SettingsError, ValueError) as err:
         print(f"cost_board: {err}", file=sys.stderr)
         return 2
     stored = section.get("calibration")
@@ -1098,7 +1102,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         settings, zone, section = read_config(root)
         prices = check_prices(section, root / SETTINGS_REL)
-    except ValueError as err:
+    except (SettingsError, ValueError) as err:
         print(f"cost_board: {err}", file=sys.stderr)
         return 2
     calibration = section.get("calibration")

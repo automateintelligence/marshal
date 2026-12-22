@@ -43,7 +43,9 @@ so the heavy sessions are visible. Nothing is installed into any session and no 
   already past, the window moves forward by whole weeks. Without the recorder, pass `--since` and
   `--until`.
 - `config/marshal.json` (read through `scripts/marshal/settings.py`; `config/marshal.example.json`
-  documents it):
+  documents it). `settings.py` also checks the shared keys every feature relies on (`owner_name`,
+  `timezone`, `projects`) and stops with its own `SettingsError`, which the board reports as a
+  settings problem (exit 2):
   - `timezone`: where a day starts, and the zone the times are shown in.
   - `owner_name`: whose subscription Plan $ is scaled to.
   - `cost_board.prices`: `source_url`, `date_read` and `models`, each model with `input`, `output`,
@@ -125,8 +127,8 @@ are never copied. Strings are length-limited and stripped of control characters.
 a fake secret placed inside a message never reaches either output file.
 
 The outputs live in `state/`, and the settings in `config/marshal.json`: both are private. The
-workspace's `pre-push` guard refuses to push either to a public GitHub repository (it needs `gh` to
-know which repositories are public; the public Marshal repo is refused without it).
+workspace's `pre-push` guard refuses to push either to a public GitHub repository, and to any
+remote whose privacy it cannot confirm (it asks `gh`; without `gh` it refuses them too).
 
 ## 6. Running it
 

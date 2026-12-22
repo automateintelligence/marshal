@@ -927,6 +927,15 @@ class SettingsErrorTests(unittest.TestCase):
 
             self.assertIn("cost_board.prices", self.refused(drop_price))
 
+    def test_shared_settings_checks_stop_the_board_too(self):
+        # scripts/marshal/settings.py checks the shared keys itself and raises its own SettingsError.
+        for bad in ([], [{"code": "at", "name": "Atlas"}], [{"code": "AT"}]):
+
+            def projects(settings, bad=bad):
+                settings["projects"] = bad
+
+            self.assertIn("'projects'", self.refused(projects))
+
     def test_time_zone_must_be_a_real_one(self):
         for bad in ("Mars/Olympus", "", "../etc/passwd", "{{TIMEZONE}}", 5, None):
 
