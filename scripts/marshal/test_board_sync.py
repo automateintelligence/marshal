@@ -403,6 +403,12 @@ class FormatTests(Base):
 
 
 class NewIdTests(Base):
+    def test_project_codes_with_digits_can_create_and_validate_questions(self) -> None:
+        self.write_settings({**SETTINGS, "projects": [{"code": "A2", "name": "Atlas 2"}]})
+        qid = bs.new_question(self.qdir, "A2", "Query", self.draft(), T0)
+        self.assertEqual(qid, "A2-Query-Q1")
+        self.assertEqual(bs.validate_dir(self.qdir), [])
+
     def test_new_question_uses_the_owners_calendar_date(self) -> None:
         for zone, moment, day in (
             ("America/New_York", "2026-12-10T01:00:00Z", "2026-12-09"),

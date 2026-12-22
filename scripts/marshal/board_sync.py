@@ -101,7 +101,7 @@ OPTION_ORDER = ("key", "text", "effect")
 REQUIRED_TEXT = ("project", "session", "title", "why", "blocks", "link")
 
 _NEW_ID = re.compile(
-    r"^(?P<project>[A-Z]+)-(?P<line>[A-Za-z][A-Za-z0-9]*)-Q(?P<n>\d+)$"
+    r"^(?P<project>[A-Z][A-Z0-9]*)-(?P<line>[A-Za-z][A-Za-z0-9]*)-Q(?P<n>\d+)$"
 )
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$")
