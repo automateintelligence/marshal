@@ -10,14 +10,15 @@ Requested folder: `$ARGUMENTS`
 
 1. **Folder.** If the requested folder is empty, ask the owner where to put it and suggest `~/marshal`. If the folder text contains shell metacharacters (`;`, `|`, `&`, backticks, `$(`), refuse it and say why.
 
-2. **Optional pieces.** Ask two questions in plain words, yes/no, recommended answer first, with the consequence of each:
-   - Copy the budget recorder (`--with-usage`)? Recommend no for now: it needs `jq`, GNU `date`, `flock` and a cron line to be useful. Without it Marshal asks the owner to paste `/usage` about once a day. Running this command again later with the flag adds it without touching files already there.
+2. **Optional pieces.** Ask these questions in plain words, yes/no, recommended answer first, with the consequence of each:
+   - Copy the budget recorder (`--with-usage`)? Recommend no for now: it needs `jq`, GNU `date`, `flock`, `python3` and a cron line to be useful (Linux or WSL). Without it Marshal asks the owner to paste `/usage` about once a day. Running this command again later with the flag adds it without touching files already there.
    - Copy the bus (`--with-bus`)? Recommend no unless the owner runs more than one Marshal.
+   - Copy the test slots (`--with-test-slots`)? Recommend yes only if several sessions run full test suites on one machine (needs `bash` 4.1 and `flock`, so Linux or WSL). It copies one script and installs nothing: the end of the setup output gives the one command the owner runs to link it as `~/.local/bin/suite-slot`. Without it, each session just runs one full suite at a time.
 
 3. **Create it.** Run, with the folder in quotes and the flags the owner chose:
 
    ```bash
-   sh "${CLAUDE_PLUGIN_ROOT}/scripts/init-workspace.sh" "<folder>" [--with-usage] [--with-bus]
+   sh "${CLAUDE_PLUGIN_ROOT}/scripts/init-workspace.sh" "<folder>" [--with-usage] [--with-bus] [--with-test-slots]
    ```
 
    The script copies the templates (never overwriting an existing file), runs `git init` (a fresh repository: no history, no remote), and installs a `pre-push` guard that refuses pushes to the public Marshal repo and to any public GitHub repo once `state/` is filled in. If it exits non-zero, show its message to the owner and stop. Do not work around a refusal.

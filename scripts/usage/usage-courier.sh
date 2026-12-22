@@ -13,15 +13,18 @@
 #   - captured_at up to 5 minutes in the future is clock skew (age 0). More than 5 minutes in
 #     the future: "stale", because the clock must have changed.
 #   - A limit missing from the file, or with a resets_at already in the past: "absent".
-#   - resets_at is shown in America/Los_Angeles; the UTC epoch seconds are kept as the truth.
+#   - resets_at is shown in your time zone (below); the UTC epoch seconds are kept as the truth.
 #   - state/usage-log.md gets one new line only when the weekly percent moved 1 point or more
 #     since the last logged line, or the weekly or 5-hour reading became or stopped being
 #     stale or absent. Hourly runs that see nothing new add nothing to the log.
 #
+# Time zone for the times shown: "timezone" (an IANA name such as Europe/Berlin) in
+# config/marshal.json at the top of this repo, else this machine's time zone.
+#
 # Install: this script is run by usage-push.sh, which is the one hourly cron job (see its header).
 # Test settings (not needed in normal use): USAGE_STATUSLINE_FILE (the sensor's file),
 # USAGE_STATE_DIR (where usage.md and usage-log.md go), USAGE_NOW (for example
-# 2026-10-27T20:00:00Z) replaces the clock.
+# 2026-10-27T20:00:00Z) replaces the clock, USAGE_TIMEZONE replaces the configured time zone.
 # Needs: jq, GNU date.
 set -euo pipefail
 export LC_ALL=C
@@ -51,8 +54,22 @@ age_text() {
   fi
 }
 
-pacific() { TZ=America/Los_Angeles date -d "@$1" '+%a %Y-%m-%d %H:%M %Z'; }
-pacific_short() { TZ=America/Los_Angeles date -d "@$1" '+%Y-%m-%d %H:%M %Z'; }
+zone="${USAGE_TIMEZONE:-}"
+config="$repo/config/marshal.json"
+if [ -z "$zone" ] && [ -f "$config" ]; then
+  zone="$(jq -r '.timezone // empty | strings' "$config" 2>/dev/null)" || {
+    echo "usage-courier: $config is not valid JSON; showing times in this machine's time zone" >&2
+    zone=""
+  }
+fi
+# date shows UTC under a made-up label for a name it does not know, so check the name first.
+if [ -n "$zone" ] && [ ! -f "${TZDIR:-/usr/share/zoneinfo}/$zone" ]; then
+  echo "usage-courier: unknown time zone \"$zone\" (key \"timezone\"); showing times in this machine's time zone" >&2
+  zone=""
+fi
+zoned_date() { if [ -n "$zone" ]; then TZ="$zone" date "$@"; else date "$@"; fi; }
+local_long() { zoned_date -d "@$1" '+%a %Y-%m-%d %H:%M %Z'; }
+local_short() { zoned_date -d "@$1" '+%Y-%m-%d %H:%M %Z'; }
 
 # Five values, one per line, empty when missing or not the right type, then an "end" line (so
 # trailing empty values survive the shell stripping trailing newlines):
@@ -124,12 +141,12 @@ section() { # title percent resets_at status
   case "$4" in
     ok)
       printf 'State: ok\nUsed: %s%%\nResets: %s\nresets_at (UTC epoch seconds, the truth): %s\n' \
-        "$2" "$(pacific "$3")" "$3" ;;
+        "$2" "$(local_long "$3")" "$3" ;;
     absent-missing)
       printf 'State: absent\nThe statusline did not report this limit. Do not use a number for it from this file.\n' ;;
     absent-past)
       printf 'State: absent\nThe statusline gave a reset time that is already in the past (%s, epoch %s), so its number is out of date. Do not use it.\n' \
-        "$(pacific_short "$3")" "$3" ;;
+        "$(local_short "$3")" "$3" ;;
     stale)
       printf 'State: stale\n%s\n' "$note" ;;
   esac
@@ -145,7 +162,7 @@ trap 'rm -f "$tmp"' EXIT
   echo
   echo "Latest reading of the owner's Claude usage limits, rewritten on every run of \`scripts/usage/usage-courier.sh\`. Do not edit by hand. Use a number only when its State is ok. History is in \`state/usage-log.md\`."
   echo
-  echo "Written: $now_iso ($(pacific_short "$now"))"
+  echo "Written: $now_iso ($(local_short "$now"))"
   echo "Source: $source_line"
   echo
   section "Weekly limit (all models)" "$wk_pct" "$wk_reset" "$wk_status"
@@ -192,12 +209,12 @@ if should_log; then
     cat >"$log" <<'EOF'
 # Usage log
 
-One line each time the weekly percent has moved 1 point or more since the last line, or the weekly or 5-hour reading became or stopped being stale or absent. Written by `scripts/usage/usage-courier.sh`. Times are UTC with Pacific time in brackets.
+One line each time the weekly percent has moved 1 point or more since the last line, or the weekly or 5-hour reading became or stopped being stale or absent. Written by `scripts/usage/usage-courier.sh`. Times are UTC with local time in brackets.
 "week" is the weekly limit for all models. "5-hour" is the rolling 5-hour limit.
 "stale" means the statusline file was more than 90 minutes old, so there was no current reading.
 "absent" means the statusline did not report that limit, or its reset time had already passed.
 
 EOF
   fi
-  printf -- '- %s (%s) | week %s | 5-hour %s\n' "$now_iso" "$(pacific_short "$now")" "$wk_field" "$fh_field" >>"$log"
+  printf -- '- %s (%s) | week %s | 5-hour %s\n' "$now_iso" "$(local_short "$now")" "$wk_field" "$fh_field" >>"$log"
 fi

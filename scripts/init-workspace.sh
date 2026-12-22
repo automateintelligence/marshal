@@ -2,10 +2,11 @@
 # Create a new Marshal workspace: your own folder, and your own git repository, holding Marshal's
 # rules (CLAUDE.md), docs/ and state/ templates. /marshal:init runs this.
 #
-# Usage: init-workspace.sh FOLDER [--with-usage] [--with-bus]
+# Usage: init-workspace.sh FOLDER [--with-usage] [--with-bus] [--with-test-slots]
 #   FOLDER         where the workspace goes (created if needed; a leading ~ is expanded)
 #   --with-usage   also copy the budget recorder (scripts/usage/)
 #   --with-bus     also copy the optional bus for several Marshals (scripts/bus/, docs/specs/, .claude/settings.json)
+#   --with-test-slots  also copy the shared test slots (scripts/marshal/suite-slot.sh); installs nothing
 #
 # What it does: copies the template files from this plugin (or checkout) into FOLDER, never
 # overwriting a file that is already there; runs git init when FOLDER is not a repository (no
@@ -21,16 +22,18 @@ src_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 folder=''
 with_usage=0
 with_bus=0
+with_test_slots=0
 for arg in "$@"; do
     case "$arg" in
         --with-usage) with_usage=1 ;;
         --with-bus) with_bus=1 ;;
-        -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+        --with-test-slots) with_test_slots=1 ;;
+        -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
         -*) echo "unknown argument: $arg" >&2; exit 1 ;;
         *) [ -z "$folder" ] || { echo "only one folder allowed" >&2; exit 1; }; folder=$arg ;;
     esac
 done
-[ -n "$folder" ] || { echo "usage: init-workspace.sh FOLDER [--with-usage] [--with-bus]" >&2; exit 1; }
+[ -n "$folder" ] || { echo "usage: init-workspace.sh FOLDER [--with-usage] [--with-bus] [--with-test-slots]" >&2; exit 1; }
 
 case "$folder" in
     "~") folder=$HOME ;;
@@ -88,6 +91,7 @@ if [ "$with_bus" -eq 1 ]; then
     copy_tree docs/specs
     copy_file .claude/settings.json
 fi
+if [ "$with_test_slots" -eq 1 ]; then copy_file scripts/marshal/suite-slot.sh; fi
 
 if [ ! -e "$target/.git" ]; then
     git init -q -b main "$target" 2> /dev/null || git init -q "$target"
@@ -107,3 +111,9 @@ Next:
   2. Put this folder in your OWN PRIVATE GitHub repo (see the README, "Install", step 5).
      Never fork the public Marshal repo for your workspace, and never push your state/ there.
 MSG
+if [ "$with_test_slots" -eq 1 ]; then
+    cat <<MSG
+  3. Test slots: so every session on this machine can use them, run once:
+     mkdir -p ~/.local/bin && ln -s "$target/scripts/marshal/suite-slot.sh" ~/.local/bin/suite-slot
+MSG
+fi

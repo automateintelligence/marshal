@@ -112,11 +112,12 @@ Your filled-in `state/` holds notes about your work. It must live only in your o
 | `tmux` | Marshal reads other sessions' screens (`tmux capture-pane`) and can message them |
 | `git` and the `gh` CLI (logged in: `gh auth login`) | state is committed and pushed to your private repo; PRs and issues are read with `gh`; the push guard asks `gh` whether a repo is public |
 | `sh`, `awk`, `sed`, `grep` | the plugin's SessionStart hook and `/marshal:init` (POSIX, no other dependencies) |
-| `python3` | the tests, and the optional bus |
+| `python3` | the tests, the optional bus, and the optional usage recorder |
 | `jq`, GNU `date`, `flock`, `cron` | the optional usage recorder (hourly budget reading) |
+| `bash` 4.1 or newer, `flock` | the optional test slots |
 | Codex CLI (optional) | a second opinion before Marshal decides for you (`state/checklist.md` section 12) |
 
-Developed and tested on Linux and WSL. The usage recorder uses GNU `date` and `flock`, which stock macOS does not have.
+Developed and tested on Linux and WSL. The usage recorder uses GNU `date`, `flock` and `/proc`, and the test slots use `flock`; stock macOS does not have them.
 
 ## Without the plugin: use this repo as a template
 
@@ -188,6 +189,7 @@ state/                    everything Marshal knows (templates with one EXAMPLE l
   projects.md repos.md incidents.md morning-brief-template.md bus.md
 scripts/usage/            hourly budget reading from the statusline (no model call), with tests
 scripts/bus/              OPTIONAL: messages between several Marshals through one GitHub issue, with tests
+scripts/marshal/suite-slot.sh  OPTIONAL: shared test slots, so sessions do not all run full suites at once (test_suite_slot.sh)
 scripts/session-start-worker-rules.sh  the hook's script: prints the worker rules as JSON, nothing if ~/.claude/CLAUDE.md already has them
 scripts/init-workspace.sh      what /marshal:init runs: copies the templates, git init, installs the push guard
 scripts/git-hooks/pre-push     the push guard (and state-templates.manifest, the list of shipped state/ files)
@@ -207,20 +209,32 @@ scripts/install-user-skills.sh   copy the vetted skills into ~/.claude/skills (t
   statusline) and `scripts/usage/usage-push.sh` (one hourly cron line). `usage-push.sh` pushes to the git remote
   `origin` on `main`; set `MARSHAL_REMOTE` and `MARSHAL_BRANCH` for others. Why it is built this way:
   `docs/usage-recorder-spec.md`. Without it, Marshal asks you to paste `/usage` at most once a day and runs in the LIGHT tier.
+  Times are shown in the `timezone` of `config/marshal.json` (an IANA name such as `Europe/Berlin`) when that file
+  is there, else in your machine's time zone. The sensor also keeps each session's last context reading in
+  `~/.cache/claude/sessions/` on your machine.
 - **Skills.** The plugin ships them as `/marshal:handoff`, `/marshal:grilling`, `/marshal:grill-with-docs` and `/marshal:domain-modeling`. In a template clone without the plugin, `scripts/install-user-skills.sh` copies the skills in `.claude/skills/` into `~/.claude/skills` so they work in every project.
 - **Bus.** Only if you run more than one Marshal (say, laptop and server). See `scripts/bus/README.md`.
-- **Adding the recorder or the bus to a workspace made by `/marshal:init`:** run `/marshal:init <same folder>` again and answer yes. It copies only the missing files and never overwrites yours (`scripts/init-workspace.sh <folder> --with-usage` or `--with-bus` does the same from a shell).
+- **Test slots.** Several sessions running full test suites at once slow each other down and can run the machine out
+  of memory. `suite-slot <command>` runs the command in one of four shared slots and queues the rest, roughly in arrival
+  order. Get the script with `/marshal:init` (answer yes) or `scripts/init-workspace.sh <folder> --with-test-slots`, then
+  link it once: `mkdir -p ~/.local/bin && ln -s <folder>/scripts/marshal/suite-slot.sh ~/.local/bin/suite-slot`. The
+  worker rules already tell every session to use it when it is there. `SUITE_SLOTS` changes the number of slots (set it
+  the same everywhere) and `SUITE_PRIORITY=1` skips the line, for a merge check other sessions are waiting on. The
+  slots are shared by the sessions of one user account.
+- **Adding an optional piece to a workspace made by `/marshal:init`:** run `/marshal:init <same folder>` again and answer yes. It copies only the missing files and never overwrites yours (`scripts/init-workspace.sh <folder> --with-usage`, `--with-bus` or `--with-test-slots` does the same from a shell). To take a newer version of a piece you already have, delete that piece's files first.
 
 ## Tests
 
 ```
 python3 -I scripts/usage/test_usage_recorder.py
+python3 -I scripts/usage/test_net_run.py
 python3 -I scripts/bus/test_bus.py
 sh scripts/test_install_worker_rules.sh
 sh scripts/test_session_start_hook.sh
 sh scripts/test_init_workspace.sh
 sh scripts/test_git_guard.sh
 sh scripts/test_guard_state_workflow.sh
+sh scripts/test_suite_slot.sh
 ```
 
 No network and no real clock: the suites use fakes, local repositories and fixed times.

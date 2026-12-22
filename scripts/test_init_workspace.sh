@@ -34,7 +34,7 @@ done
 check "state/ is byte-for-byte the shipped templates" 'diff -r "$root/state" "$ws/state" > /dev/null'
 check "CLAUDE.md still has its {{placeholders}} for the owner to fill" 'grep -q "{{OWNER}}" "$ws/CLAUDE.md"'
 for f in README.md ROADMAP.md LICENSE .claude-plugin hooks commands .github .claude scripts/usage scripts/bus docs/specs \
-         scripts/init-workspace.sh scripts/test_git_guard.sh; do
+         scripts/marshal/suite-slot.sh scripts/init-workspace.sh scripts/test_git_guard.sh; do
     check "not copied: $f" '[ ! -e "$ws/$f" ]'
 done
 
@@ -66,6 +66,7 @@ check "second run keeps the repository and its commit" 'git -C "$ws" rev-parse -
 sh "$init" "$work/ws-usage" --with-usage > "$work/out" 2>&1; rc=$?
 check "--with-usage exits 0" '[ "$rc" -eq 0 ]'
 check "--with-usage copies the recorder" '[ -f "$work/ws-usage/scripts/usage/statusline-sensor.sh" ] && [ -f "$work/ws-usage/scripts/usage/test_usage_recorder.py" ]'
+check "--with-usage copies the time-limit helper and its tests" '[ -f "$work/ws-usage/scripts/usage/net_run.py" ] && [ -f "$work/ws-usage/scripts/usage/test_net_run.py" ]'
 check "--with-usage does not copy the bus" '[ ! -e "$work/ws-usage/scripts/bus" ]'
 check "--with-usage copies no compiled Python" '[ -z "$(find "$work/ws-usage" -name "*.pyc" -o -name __pycache__)" ]'
 sh "$init" "$work/ws-bus" --with-bus > "$work/out" 2>&1; rc=$?
@@ -74,6 +75,13 @@ check "--with-bus copies the bus, its design and its hook settings" '[ -f "$work
 check "--with-bus does not copy the recorder" '[ ! -e "$work/ws-bus/scripts/usage" ]'
 sh "$init" "$work/ws-bus" --with-usage > "$work/out" 2>&1
 check "adding a flag later keeps the earlier pieces and adds the new one" '[ -f "$work/ws-bus/scripts/bus/bus.py" ] && [ -f "$work/ws-bus/scripts/usage/statusline-sensor.sh" ]'
+
+sh "$init" "$work/ws-slots" --with-test-slots > "$work/out" 2>&1; rc=$?
+check "--with-test-slots exits 0" '[ "$rc" -eq 0 ]'
+check "--with-test-slots copies the script, still executable" '[ -x "$work/ws-slots/scripts/marshal/suite-slot.sh" ]'
+check "--with-test-slots prints how to install it" 'grep -q "ln -s .*ws-slots/scripts/marshal/suite-slot.sh. ~/.local/bin/suite-slot" "$work/out"'
+check "--with-test-slots installs nothing itself" '[ ! -e "$HOME/.local" ]'
+check "--with-test-slots does not copy the recorder or the bus" '[ ! -e "$work/ws-slots/scripts/usage" ] && [ ! -e "$work/ws-slots/scripts/bus" ]'
 
 # 6. Refusals.
 sh "$init" "$root/inside-the-plugin" > "$work/out" 2>&1; rc=$?

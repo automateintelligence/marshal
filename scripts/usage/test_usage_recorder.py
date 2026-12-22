@@ -17,8 +17,13 @@ here = os.path.dirname(os.path.abspath(__file__))
 SENSOR = os.path.join(here, "statusline-sensor.sh")
 COURIER = os.path.join(here, "usage-courier.sh")
 PUSH = os.path.join(here, "usage-push.sh")
+NET_RUN = os.path.join(here, "net_run.py")
 
-# The fixtures were captured at 19:40 UTC. NOW is 20 minutes later (Tuesday afternoon, Pacific).
+# The time zone the courier shows times in. Its clocks go back on the day the weekly window in the
+# fixtures resets, so one reading covers both summer and winter time.
+ZONE = "America/New_York"
+
+# The fixtures were captured at 19:40 UTC. NOW is 20 minutes later (Tuesday afternoon in ZONE).
 CAPTURED = "2026-10-27T19:40:00Z"
 NOW = "2026-10-27T20:00:00Z"
 AGE_90_MIN = "2026-10-27T21:10:00Z"
@@ -60,6 +65,7 @@ class SensorTests(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.tmp = self._tmp.name
         self.out = os.path.join(self.tmp, "cache", "claude", "statusline.json")
+        self.sessions = os.path.join(self.tmp, "per-session")
         self.normal_input = json.loads(read(fixture("statusline-normal.json")))
         del self.normal_input["captured_at"]
 
@@ -67,7 +73,9 @@ class SensorTests(unittest.TestCase):
         self._tmp.cleanup()
 
     def run_sensor(self, stdin, *args, now=NOW, out=None, **extra_env):
-        env = dict(os.environ, USAGE_STATUSLINE_FILE=out or self.out, USAGE_NOW=now, **extra_env)
+        env = dict(os.environ, USAGE_STATUSLINE_FILE=out or self.out, USAGE_NOW=now,
+                   USAGE_SESSIONS_DIR=self.sessions)
+        env.update(extra_env)
         return subprocess.run([SENSOR, *args], input=stdin, env=env,
                               capture_output=True, text=True, timeout=30)
 
@@ -166,6 +174,112 @@ class SensorTests(unittest.TestCase):
         self.assertEqual(r.stderr, "")
         self.assertEqual(json.loads(read(self.out))["captured_at"], NOW)
 
+    # Per-session copy (~/.cache/claude/sessions/<session_id>.json)
+
+    SID_A = "11111111-2222-3333-4444-555555555555"
+    SID_B = "66666666-7777-8888-9999-000000000000"
+
+    def session_input(self, sid, remaining=71):
+        data = dict(self.normal_input, session_id=sid)
+        data["context_window"] = {"remaining_percentage": remaining, "used_percentage": 100 - remaining}
+        return data
+
+    def session_file(self, sid):
+        return os.path.join(self.sessions, sid + ".json")
+
+    def test_writes_a_per_session_copy_with_the_context_reading(self):
+        r = self.run_sensor(json.dumps(self.session_input(self.SID_A, remaining=8)))
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(r.stderr, "")
+        saved = json.loads(read(self.session_file(self.SID_A)))
+        self.assertEqual(saved, {
+            "session_id": self.SID_A,
+            "transcript_path": self.normal_input["transcript_path"],
+            "cwd": "/example/project",
+            "context_window": {"remaining_percentage": 8, "used_percentage": 92},
+            "model": self.normal_input["model"],
+            "captured_at": NOW,
+        })
+
+    def test_per_session_copy_does_not_change_the_combined_file(self):
+        data = self.session_input(self.SID_A)
+        self.run_sensor(json.dumps(data))
+        saved = json.loads(read(self.out))
+        del saved["captured_at"]
+        self.assertEqual(saved, data)
+
+    def test_each_session_gets_its_own_file_and_newer_replaces_older(self):
+        self.run_sensor(json.dumps(self.session_input(self.SID_A, 50)), now=NOW)
+        self.run_sensor(json.dumps(self.session_input(self.SID_B, 40)), now=NOW)
+        self.run_sensor(json.dumps(self.session_input(self.SID_A, 30)), now=LATER)
+        self.assertEqual(sorted(os.listdir(self.sessions)),
+                         [self.SID_A + ".json", self.SID_B + ".json"])
+        a = json.loads(read(self.session_file(self.SID_A)))
+        self.assertEqual((a["captured_at"], a["context_window"]["remaining_percentage"]), (LATER, 30))
+        b = json.loads(read(self.session_file(self.SID_B)))
+        self.assertEqual((b["captured_at"], b["context_window"]["remaining_percentage"]), (NOW, 40))
+        # The combined file holds the latest reading from any session.
+        self.assertEqual(json.loads(read(self.out))["session_id"], self.SID_A)
+
+    def test_cwd_falls_back_to_the_top_level_cwd(self):
+        data = self.session_input(self.SID_A)
+        del data["workspace"]
+        self.run_sensor(json.dumps(data))
+        self.assertEqual(json.loads(read(self.session_file(self.SID_A)))["cwd"], "/example/project")
+
+    def test_unsafe_or_missing_session_ids_write_no_per_session_file(self):
+        bad_ids = ["../" + self.SID_A, self.SID_A + "/x", "a/b", "", ".", "..", "not-a-uuid",
+                   self.SID_A + "\n", "\n" + self.SID_A, 42, None, ["x"]]
+        for sid in bad_ids:
+            with self.subTest(sid=sid):
+                shutil.rmtree(self.sessions, ignore_errors=True)
+                r = self.run_sensor(json.dumps(dict(self.normal_input, session_id=sid)))
+                self.assertEqual(r.returncode, 0)
+                self.assertEqual(r.stderr, "")
+                self.assertFalse(os.path.exists(self.sessions) and os.listdir(self.sessions))
+                self.assertTrue(set(os.listdir(self.tmp)) <= {"cache", "per-session"})
+                self.assertTrue(os.path.exists(self.out))
+        data = dict(self.normal_input)
+        del data["session_id"]
+        self.run_sensor(json.dumps(data))
+        self.assertFalse(os.path.exists(self.sessions) and os.listdir(self.sessions))
+
+    def test_unwritable_per_session_folder_still_saves_the_combined_file(self):
+        r = self.run_sensor(json.dumps(self.session_input(self.SID_A)),
+                            USAGE_SESSIONS_DIR="/dev/null/sessions")
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(r.stderr, "")
+        self.assertEqual(json.loads(read(self.out))["captured_at"], NOW)
+
+    def test_malformed_input_leaves_the_per_session_file_alone(self):
+        self.run_sensor(json.dumps(self.session_input(self.SID_A, 50)), now=NOW)
+        good = read(self.session_file(self.SID_A))
+        self.run_sensor(read(fixture("statusline-malformed.txt")), now=LATER)
+        self.assertEqual(read(self.session_file(self.SID_A)), good)
+        self.assertEqual(os.listdir(self.sessions), [self.SID_A + ".json"])
+
+    def test_wrapped_output_is_unchanged_with_a_session_id(self):
+        r = self.run_sensor(json.dumps(self.session_input(self.SID_A)), fixture("wrapped-statusline.sh"))
+        self.assertEqual(r.stdout, "WRAPPED Sonnet 5.5\n")
+        self.assertTrue(os.path.exists(self.session_file(self.SID_A)))
+
+    def test_a_stalled_per_session_write_does_not_hold_up_the_status_line(self):
+        # A jq that hangs only on the per-session filter (the one naming transcript_path).
+        bindir = os.path.join(self.tmp, "slowbin")
+        real = shutil.which("jq")
+        write(os.path.join(bindir, "jq"),
+              f'#!/bin/sh\ncase "$*" in *transcript_path*) sleep 30 ;; esac\nexec "{real}" "$@"\n')
+        os.chmod(os.path.join(bindir, "jq"), 0o755)
+        start = time.monotonic()
+        r = self.run_sensor(json.dumps(self.session_input(self.SID_A)), fixture("wrapped-statusline.sh"),
+                            PATH=bindir + os.pathsep + os.environ["PATH"], USAGE_STATUSLINE_TIMEOUT="0.5")
+        self.assertLess(time.monotonic() - start, 6)
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(r.stderr, "")
+        self.assertEqual(r.stdout, "WRAPPED Sonnet 5.5\n")
+        self.assertEqual(json.loads(read(self.out))["captured_at"], NOW)
+        self.assertEqual(os.listdir(self.sessions) if os.path.exists(self.sessions) else [], [])
+
 
 class CourierTests(unittest.TestCase):
     def setUp(self):
@@ -186,7 +300,7 @@ class CourierTests(unittest.TestCase):
         elif text is not None:
             write(self.statusline, text)
         env = dict(os.environ, USAGE_STATUSLINE_FILE=self.statusline, USAGE_STATE_DIR=self.state,
-                   USAGE_NOW=now)
+                   USAGE_NOW=now, USAGE_TIMEZONE=ZONE)
         r = subprocess.run([COURIER], env=env, capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         return read(self.usage)
@@ -205,11 +319,11 @@ class CourierTests(unittest.TestCase):
         self.assertIn("20 minutes old", text)
         self.assertIn("State: ok", s["weekly"])
         self.assertIn("Used: 14%", s["weekly"])
-        self.assertIn("Resets: Sun 2026-11-01 20:59 PST", s["weekly"])
+        self.assertIn("Resets: Sun 2026-11-01 23:59 EST", s["weekly"])
         self.assertIn("1793595599", s["weekly"])
         self.assertIn("State: ok", s["five_hour"])
         self.assertIn("Used: 3%", s["five_hour"])
-        self.assertIn("Resets: Tue 2026-10-27 15:19 PDT", s["five_hour"])
+        self.assertIn("Resets: Tue 2026-10-27 18:19 EDT", s["five_hour"])
         self.assertIn("1793139599", s["five_hour"])
 
     def test_file_older_than_90_minutes_is_stale_and_shows_no_percent(self):
@@ -263,9 +377,51 @@ class CourierTests(unittest.TestCase):
         self.assertEqual(text.count("## Five-hour"), 1)
         self.assertIn("2026-10-27T21:00:00Z", text)
 
-    def test_times_are_shown_in_pacific_with_the_utc_time_alongside_the_written_time(self):
+    def test_times_are_shown_in_local_time_with_the_utc_time_alongside_the_written_time(self):
         text = self.courier("statusline-normal.json")
-        self.assertIn("2026-10-27T20:00:00Z (2026-10-27 13:00 PDT)", text)
+        self.assertIn("2026-10-27T20:00:00Z (2026-10-27 16:00 EDT)", text)
+
+    # Time zone: config/marshal.json, else the machine's
+
+    def workspace_courier(self, settings=None, machine_zone="Asia/Tokyo"):
+        """Run a copy of the courier inside a throwaway workspace, so config/marshal.json is the
+        test's own. Returns (result, usage.md)."""
+        root = os.path.join(self.tmp, "ws")
+        script = os.path.join(root, "scripts", "usage", "usage-courier.sh")
+        os.makedirs(os.path.dirname(script), exist_ok=True)
+        shutil.copy(COURIER, script)
+        if settings is not None:
+            write(os.path.join(root, "config", "marshal.json"), settings)
+        shutil.copy(fixture("statusline-normal.json"), self.statusline)
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("USAGE_TIMEZONE", "USAGE_STATE_DIR", "TZDIR")}
+        env.update(USAGE_STATUSLINE_FILE=self.statusline, USAGE_NOW=NOW, TZ=machine_zone)
+        r = subprocess.run([script], env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r, read(os.path.join(root, "state", "usage.md"))
+
+    def test_the_time_zone_comes_from_the_workspace_settings(self):
+        r, text = self.workspace_courier('{"timezone": "Asia/Kolkata"}')
+        self.assertIn("(2026-10-28 01:30 IST)", text)
+        self.assertEqual(r.stderr, "")
+
+    def test_without_a_time_zone_setting_the_machine_zone_is_used(self):
+        for settings in (None, '{"owner_name": "Alex"}', '{"timezone": 5}'):
+            with self.subTest(settings=settings):
+                r, text = self.workspace_courier(settings)
+                self.assertIn("(2026-10-28 05:00 JST)", text)
+                self.assertEqual(r.stderr, "")
+
+    def test_an_unknown_time_zone_is_named_and_the_machine_zone_is_used(self):
+        r, text = self.workspace_courier('{"timezone": "Europe/Nowhere"}')
+        self.assertIn("(2026-10-28 05:00 JST)", text)
+        self.assertIn('unknown time zone "Europe/Nowhere"', r.stderr)
+        self.assertIn('"timezone"', r.stderr)
+
+    def test_settings_that_are_not_json_are_reported_and_the_machine_zone_is_used(self):
+        r, text = self.workspace_courier("{oops")
+        self.assertIn("(2026-10-28 05:00 JST)", text)
+        self.assertIn("not valid JSON", r.stderr)
 
     def test_no_em_dashes_in_any_output(self):
         for name in ("statusline-normal.json", "statusline-no-five-hour.json",
@@ -385,12 +541,13 @@ class PushTests(unittest.TestCase):
             GIT_AUTHOR_NAME="Test", GIT_AUTHOR_EMAIL="test" "@test.invalid",
             GIT_COMMITTER_NAME="Test", GIT_COMMITTER_EMAIL="test" "@test.invalid",
             USAGE_STATUSLINE_FILE=os.path.join(self.tmp, "statusline.json"), USAGE_NOW=NOW,
+            USAGE_TIMEZONE=ZONE,
         )
         self.git(self.tmp, "init", "-q", "--bare", "-b", "main", self.remote)
         self.git(self.tmp, "init", "-q", "-b", "main", self.work)
         os.makedirs(os.path.join(self.work, "scripts", "usage"))
         os.makedirs(os.path.join(self.work, "state"))
-        for script in (COURIER, PUSH):
+        for script in (COURIER, PUSH, NET_RUN):
             shutil.copy(script, os.path.join(self.work, "scripts", "usage"))
         write(os.path.join(self.work, "state", "budget.md"), "# Budget\n")
         self.git(self.work, "add", ".")
