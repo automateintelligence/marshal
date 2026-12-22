@@ -19,10 +19,12 @@ Keys (documented in config/marshal.example.json, which init copies):
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import sys
+import subprocess
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 SETTINGS_REL = os.path.join("config", "marshal.json")
@@ -31,6 +33,19 @@ _REPO = re.compile(r"^[\w.-]+/[\w.-]+$")
 
 class SettingsError(Exception):
     """config/marshal.json is missing, unreadable, or lacks a setting."""
+
+
+def sweep_cache(root: str) -> str:
+    """One cache per repository, shared by its linked worktrees."""
+    override = os.environ.get("MARSHAL_SWEEP_CACHE")
+    if override:
+        return os.path.abspath(override)
+    common = subprocess.check_output(
+        ["git", "-C", root, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        text=True,
+    ).strip()
+    key = hashlib.sha256(os.fsencode(os.path.realpath(common))).hexdigest()
+    return os.path.expanduser(f"~/.cache/claude/marshal-sweep/{key}")
 
 
 def settings_path(root: str) -> str:
@@ -82,12 +97,15 @@ def watch_repos(settings: dict) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 2 or argv[0] != "get":
-        print("usage: settings.py get KEY", file=sys.stderr)
+    if argv != ["cache"] and (len(argv) != 2 or argv[0] != "get"):
+        print("usage: settings.py get KEY | cache", file=sys.stderr)
         return 2
     root = os.environ.get("MARSHAL_ROOT") or os.path.dirname(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     )
+    if argv == ["cache"]:
+        print(sweep_cache(root))
+        return 0
     try:
         value = require(load_settings(root), argv[1])
     except SettingsError as err:

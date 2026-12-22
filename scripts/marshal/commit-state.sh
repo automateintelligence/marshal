@@ -6,7 +6,7 @@
 # Commits exactly the files named, each one an existing regular file directly under the repo's
 # state/ folder (no "..", no symbolic links, nothing outside state/), and nothing else, even when
 # other files are modified. Runs only in a checkout on main or on a detached HEAD (the sweep's own
-# worktree, ~/.cache/claude/marshal-sweep/wt), never on another branch; on a detached HEAD the only
+# worktree, ~/.cache/claude/marshal-sweep/<repo-id>/wt), never on another branch; on a detached HEAD the only
 # file it publishes is state/loop-log.md (the live Marshal is the single writer of every other
 # state file). Then pushes HEAD to github main; when the push is refused it runs git pull --rebase
 # and tries again, at most COMMIT_STATE_TRIES times (default 3). The append-only state/loop-log.md
@@ -31,7 +31,8 @@ give_up() { # fail; on the sweep's detached worktree, first drop every local com
   git rebase --abort 2>/dev/null || true
   if [ "$branch" = HEAD ]; then
     # Publishing failed: the next fire must run the full sweep, whatever claude's exit code.
-    rm -f "${MARSHAL_SWEEP_CACHE:-$HOME/.cache/claude/marshal-sweep}/snapshot.json"
+    cache="$(MARSHAL_ROOT="$repo" python3 -I "$here/settings.py" cache)"
+    rm -f "$cache/snapshot.json"
     git reset -q --hard refs/remotes/github/main && git clean -fdq
     fail "$1; the sweep worktree was reset to github/main, so make the change again on a later fire"
   fi

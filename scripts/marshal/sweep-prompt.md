@@ -2,7 +2,7 @@ Check all open sessions to see if they are awaiting feedback. Give them to me us
 
 ## This run is headless
 
-You are a headless `claude -p` run that cron starts every 15 minutes (minutes 13, 28, 43 and 58 by default; a precheck skips the model when nothing changed) through `scripts/marshal/sweep.sh`, in the sweep's own worktree of the Marshal repo (`~/.cache/claude/marshal-sweep/wt`, a detached HEAD at github main), never in the owner's main checkout. Nobody reads what you print. The owner talks to the live interactive Marshal session, not to you.
+You are a headless `claude -p` run that cron starts every 15 minutes (minutes 13, 28, 43 and 58 by default; a precheck skips the model when nothing changed) through `scripts/marshal/sweep.sh`, in the sweep's own worktree of the Marshal repo (`~/.cache/claude/marshal-sweep/<repo-id>/wt`, a detached HEAD at github main), never in the owner's main checkout. Nobody reads what you print. The owner talks to the live interactive Marshal session, not to you.
 
 The live Marshal session (`[MSL] OPS: Marshal ...`) is the only writer of `state/` files. You write exactly one thing: lines appended to the end of `state/loop-log.md`. Everything else that needs recording or attention, including what `state/checklist.md` says to write to `state/watch.md`, `state/sessions.md` or any other state file, you send to the live Marshal as a message (step 5), and it records it.
 

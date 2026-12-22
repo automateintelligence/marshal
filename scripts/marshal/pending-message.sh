@@ -6,13 +6,14 @@
 #   scripts/marshal/pending-message.sh done <name>        delete it, only after delivery is confirmed
 #
 # Messages are files <cache>/pending-messages/<UTC time>-<6 random>.md, where cache is
-# MARSHAL_SWEEP_CACHE (default ~/.cache/claude/marshal-sweep). save also deletes
+# MARSHAL_SWEEP_CACHE (default ~/.cache/claude/marshal-sweep/<repo-id>). save also deletes
 # <cache>/snapshot.json, so the next fire runs the full sweep; sweep.sh starts claude on every fire
 # while a message waits and tells it to deliver the waiting ones first. done takes only a name of
 # the form save makes, inside that folder, so it can delete nothing else.
 set -euo pipefail
 
-cache="${MARSHAL_SWEEP_CACHE:-$HOME/.cache/claude/marshal-sweep}"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cache="$(python3 -I "$here/settings.py" cache)"
 box="$cache/pending-messages"
 fail() { echo "pending-message: $*" >&2; exit 1; }
 

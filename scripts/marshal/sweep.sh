@@ -5,7 +5,7 @@
 #
 # Installed with scripts/marshal/sweep-cron.sh install (crontab line at minutes 13, 28, 43 and 58, tagged
 # "# marshal-sweep <repo root>"). Each fire runs one headless Claude Code pass in the sweep's own
-# worktree (MARSHAL_SWEEP_WORKTREE, default ~/.cache/claude/marshal-sweep/wt):
+# worktree (MARSHAL_SWEEP_WORKTREE, default ~/.cache/claude/marshal-sweep/<repo-id>/wt):
 #   claude -p "<scripts/marshal/sweep-prompt.md>" --model sonnet --settings scripts/marshal/sweep-settings.json \
 #     --setting-sources project,local
 # Blocks of the prompt file that start with a line "<!-- DISABLED-IN-PUBLIC" and end with a line
@@ -77,7 +77,7 @@ export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH" # cron's PATH 
 claude_bin="${MARSHAL_SWEEP_CLAUDE:-claude}"
 prompt_file="$here/sweep-prompt.md"
 settings="$here/sweep-settings.json"
-cache="${MARSHAL_SWEEP_CACHE:-$HOME/.cache/claude/marshal-sweep}"
+cache="$(MARSHAL_ROOT="$repo" python3 -I "$here/settings.py" cache)" || exit 1
 export MARSHAL_SWEEP_CACHE="$cache" # the precheck keeps its snapshot there too
 pending="$cache/pending-loop-log.txt"
 pending_since="$cache/pending-since"
@@ -127,6 +127,15 @@ prepare_worktree() { # the sweep's own checkout, detached at github/main; never 
       echo "$(stamp) worktree-add-failed $wt"
       return 0
     fi
+  fi
+  # Never reset the main checkout, a branch, or a checkout belonging to another repository.
+  local wt_common wt_git wt_branch
+  wt_common="$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 0
+  wt_git="$(git -C "$wt" rev-parse --absolute-git-dir 2>/dev/null)" || return 0
+  wt_branch="$(git -C "$wt" symbolic-ref -q HEAD 2>/dev/null)"
+  if [ "$wt_common" != "$common" ] || [ "$wt_git" = "$common" ] || [ -n "$wt_branch" ]; then
+    echo "$(stamp) worktree-refused reason=not-a-detached-linked-worktree $wt"
+    return 0
   fi
   # Start every use at github/main exactly: whatever an earlier pass left (a commit that never
   # pushed, a half-made edit, a stopped rebase) is dropped; pending lines live in the cache file.

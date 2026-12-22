@@ -38,7 +38,7 @@ session row (a name starting "[MSL]"). What counts as a change:
     MARSHAL_PRECHECK_HEARTBEAT seconds old or more (default 1 hour, the checklist's cadence);
   - no previous snapshot, or an unreadable one.
 
-Writes ~/.cache/claude/marshal-sweep/snapshot.json (the folder is MARSHAL_SWEEP_CACHE) unless
+Writes ~/.cache/claude/marshal-sweep/<repo-id>/snapshot.json (the folder is MARSHAL_SWEEP_CACHE) unless
 --dry-run, which writes nothing. Reads ~/.claude and the state/ files and config/marshal.json
 (the owner's time zone, "timezone", and "watch_repos") of the checkout it runs from (the main
 checkout under cron: the live files), or MARSHAL_PRECHECK_REPO. Prints on stdout:
@@ -93,7 +93,7 @@ from session_records import (
 )
 
 sys.path.insert(0, _here)
-from settings import SettingsError, load_settings, require, watch_repos
+from settings import SettingsError, load_settings, require, sweep_cache, watch_repos
 
 # DISABLED-IN-PUBLIC: session restart
 # from restart_plan import (
@@ -723,9 +723,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = p.parse_args(argv)
     repo = env("MARSHAL_PRECHECK_REPO") or os.path.dirname(os.path.dirname(_here))
-    cache = env("MARSHAL_SWEEP_CACHE") or os.path.join(
-        home, ".cache", "claude", "marshal-sweep"
-    )
+    cache = sweep_cache(repo)
     snapshot_path = os.path.join(cache, "snapshot.json")
     now = (
         parse_time(env("MARSHAL_PRECHECK_NOW")) if env("MARSHAL_PRECHECK_NOW") else None

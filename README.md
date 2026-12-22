@@ -258,7 +258,7 @@ permissions are exactly the allow list in `scripts/marshal/sweep-settings.json`,
 `--setting-sources project,local`, so your user settings (`~/.claude/settings.json`) and their allow rules do not
 apply. Anything not on the list is refused, since nobody is there to answer a prompt. By default it may:
 
-- read files in its own worktree (a checkout of your workspace under `~/.cache/claude/marshal-sweep/wt`) and in
+- read files in its own worktree (a checkout of your workspace under `~/.cache/claude/marshal-sweep/<repo-id>/wt`) and in
   `~/.claude/projects` and `~/.claude/sessions` (session transcripts and records); never `~/.ssh`, `~/.aws`, `~/.gnupg`,
   `~/.config/gh`, `~/.claude/.credentials.json` or `.env` files;
 - edit one file, `state/loop-log.md`, and publish it only through `scripts/marshal/commit-state.sh` (which commits

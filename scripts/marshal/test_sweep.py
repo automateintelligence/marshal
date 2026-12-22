@@ -411,6 +411,30 @@ class FakeSweep(Repo):
 
 
 class SweepTests(FakeSweep):
+    def test_default_cache_is_separate_for_independent_repositories(self):
+        self.env.pop("MARSHAL_SWEEP_CACHE")
+        other = os.path.join(self.tmp, "second")
+        self.git(self.tmp, "clone", "-q", self.root, other)
+        self.git(other, "remote", "add", "github", self.remote)
+        self.assertEqual(self.sweep().returncode, 0, read(self.log))
+        r = subprocess.run([self.script("sweep.sh", other)], env=self.env, timeout=60)
+        self.assertEqual(r.returncode, 0, read(self.log))
+        first, second = self.calls()
+        self.assertNotEqual(first["cwd"], second["cwd"])
+        for call, root in ((first, self.root), (second, other)):
+            self.assertEqual(
+                self.git(call["cwd"], "rev-parse", "--path-format=absolute", "--git-common-dir"),
+                os.path.join(root, ".git"),
+            )
+
+    def test_worktree_override_cannot_reset_the_owners_checkout(self):
+        path = os.path.join(self.root, "state", "watch.md")
+        write(path, "owner's uncommitted work\n")
+        r = self.sweep(MARSHAL_SWEEP_WORKTREE=self.root)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(read(path), "owner's uncommitted work\n")
+        self.assertEqual(self.calls(), [])
+
     def test_runs_one_headless_pass_with_the_prompt_file_and_scoped_settings(self):
         r = self.sweep()
         self.assertEqual(r.returncode, 0, read(self.log))
