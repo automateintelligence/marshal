@@ -53,7 +53,9 @@ class Ops:
         )
 
     def reap(self, pid: int) -> int:
-        return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+        # waitstatus_to_exitcode was added in Python 3.9; keep the recorder usable on 3.8.
+        _, status = os.waitpid(pid, 0)
+        return -os.WTERMSIG(status) if os.WIFSIGNALED(status) else os.WEXITSTATUS(status)
 
     def killpg(self, pgid: int, sig: int) -> None:
         try:

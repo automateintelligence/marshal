@@ -218,6 +218,29 @@ class ProcessTests(unittest.TestCase):
         r = self.net_run(10, "echo out; echo err >&2; exit 3")
         self.assertEqual((r.returncode, r.stdout, r.stderr), (3, "out\n", "err\n"))
 
+    def test_exit_status_without_python39_waitstatus_helper(self):
+        # Python 3.8 has waitpid and the W* status decoders, but no waitstatus_to_exitcode.
+        bootstrap = (
+            "import os, runpy, sys; "
+            "os.__dict__.pop('waitstatus_to_exitcode', None); "
+            "sys.argv = sys.argv[1:]; "
+            "runpy.run_path(sys.argv[0], run_name='__main__')"
+        )
+        for script, code in (
+            ("exit 0", 0),
+            ("exit 3", 3),
+            ("kill -TERM $$", 128 + signal.SIGTERM),
+            ("kill -KILL $$", 128 + signal.SIGKILL),
+        ):
+            with self.subTest(script=script):
+                r = subprocess.run(
+                    [sys.executable, "-I", "-c", bootstrap, NET_RUN, "5", "sh", "-c", script],
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+                self.assertEqual((r.returncode, r.stderr), (code, ""))
+
     def test_a_command_that_cannot_start_exits_127(self):
         r = subprocess.run(
             [sys.executable, "-I", NET_RUN, "5", os.path.join(self.tmp, "missing")],
