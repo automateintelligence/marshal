@@ -10,8 +10,9 @@
 #                  settings example config/marshal.example.json), add its section to state/checklist.md
 #                  and make an empty state/questions/
 #
-# What it does: copies the template files from this plugin (or checkout) into FOLDER, never
-# overwriting a file that is already there; runs git init when FOLDER is not a repository (no
+# What it does: copies the template files from this plugin (or checkout) into FOLDER, keeping
+# existing files; --with-board upgrades the known pre-board guard with backups and adds .board/ to
+# .gitignore. Runs git init when FOLDER is not a repository (no
 # history, no remote); installs the privacy guard as .git/hooks/pre-push (scripts/install-git-hooks.sh).
 # It never commits and never pushes. Run it again later with a flag to add an optional piece.
 #
@@ -97,6 +98,30 @@ copy_file GLOSSARY.md
 copy_file .gitignore
 copy_tree docs docs/specs "$BOARD_PAGE"
 copy_tree state
+# A board added to an older workspace needs the guard that protects its new settings file.
+# Recognize the exact shipped pre-board version; a header alone would also match user edits.
+legacy_guard=856f78a81e7b87408cdf2adcd7b5c32b049c3533
+guard_source="$target/scripts/git-hooks/pre-push"
+is_legacy_guard() {
+    [ -f "$1" ] && [ "$(git hash-object --no-filters "$1")" = "$legacy_guard" ]
+}
+guard_backup_available() {
+    if [ -e "$1.bak" ] && ! cmp -s "$1" "$1.bak"; then
+        echo "Privacy guard NOT installed: preserve or move the existing backup $1.bak before upgrading." >&2
+        exit 3
+    fi
+}
+if [ "$with_board" -eq 1 ] && [ -e "$guard_source" ] &&
+   ! cmp -s "$guard_source" "$src_root/scripts/git-hooks/pre-push"; then
+    if ! is_legacy_guard "$guard_source"; then
+        echo "Privacy guard NOT installed: $guard_source is customized or unknown; merge the current guard before adding the board." >&2
+        exit 3
+    fi
+    guard_backup_available "$guard_source"
+    cp -p "$guard_source" "$guard_source.bak"
+    cp -p "$src_root/scripts/git-hooks/pre-push" "$guard_source"
+    echo "updated scripts/git-hooks/pre-push (prior version saved as pre-push.bak)"
+fi
 copy_tree scripts/git-hooks
 copy_file scripts/install-git-hooks.sh
 copy_file scripts/install-worker-rules.sh
@@ -107,6 +132,10 @@ if [ "$with_bus" -eq 1 ]; then
     copy_file .claude/settings.json
 fi
 if [ "$with_board" -eq 1 ]; then
+    # Existing workspaces keep their .gitignore, including files with no final newline.
+    if ! grep -qxF '.board/' "$target/.gitignore"; then
+        printf '\n# Decision Board inbox and outbox contain private questions and answers.\n.board/\n' >> "$target/.gitignore"
+    fi
     copy_file "$BOARD_PAGE"
     copy_file "$BOARD_SPEC"
     copy_file config/marshal.example.json
@@ -134,7 +163,16 @@ if [ ! -e "$target/.git" ]; then
     echo "git init: new repository in $target (no history, no remote)"
 fi
 
-if ! (cd "$target" && sh scripts/install-git-hooks.sh); then
+guard_force=''
+if [ "$with_board" -eq 1 ]; then
+    hooks_dir=$(git -C "$target" rev-parse --git-path hooks)
+    case "$hooks_dir" in /*) ;; *) hooks_dir="$target/$hooks_dir" ;; esac
+    if is_legacy_guard "$hooks_dir/pre-push"; then
+        guard_backup_available "$hooks_dir/pre-push"
+        guard_force=--force
+    fi
+fi
+if ! (cd "$target" && sh scripts/install-git-hooks.sh ${guard_force:+"$guard_force"}); then
     echo "The workspace files are in place, but the privacy guard (pre-push hook) is NOT installed. Fix that before you add a remote." >&2
     exit 3
 fi
