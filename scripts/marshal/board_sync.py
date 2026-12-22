@@ -496,7 +496,7 @@ def new_question(
     }
     doc.update(
         project=project,
-        asked=now.astimezone(timezone.utc).strftime("%Y-%m-%d"),
+        asked=now.astimezone(ZoneInfo(settings()["timezone"])).strftime("%Y-%m-%d"),
         status="open",
     )
     doc.setdefault("blocker", False)

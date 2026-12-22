@@ -403,6 +403,16 @@ class FormatTests(Base):
 
 
 class NewIdTests(Base):
+    def test_new_question_uses_the_owners_calendar_date(self) -> None:
+        for zone, moment, day in (
+            ("America/New_York", "2026-12-10T01:00:00Z", "2026-12-09"),
+            ("Asia/Tokyo", "2026-12-10T23:00:00Z", "2026-12-11"),
+        ):
+            with self.subTest(zone=zone):
+                self.write_settings({**SETTINGS, "timezone": zone})
+                qid = bs.new_question(self.qdir, "AT", "Query", self.draft(), bs.parse_time(moment))
+                self.assertEqual(self.load(qid)["asked"], day)
+
     def draft(self) -> dict[str, Any]:
         d = question()
         for k in ("project", "asked", "status"):
