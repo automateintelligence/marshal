@@ -1,0 +1,32 @@
+{
+  "_about": "Made-up settings for test_cost_board.py. Prices and calibration are round numbers, not real ones.",
+  "owner_name": "Alex",
+  "timezone": "America/New_York",
+  "projects": [
+    {"code": "AT", "name": "Atlas"},
+    {"code": "BC", "name": "Beacon"}
+  ],
+  "cost_board": {
+    "prices": {
+      "source_url": "https://example.test/fixture-prices",
+      "date_read": "2026-01-01",
+      "models": {
+        "claude-test-a": {"input": 1, "output": 10, "cache_write_5m": 2, "cache_write_1h": 4, "cache_read": 0.1},
+        "claude-test-long": {
+          "input": 1, "output": 10, "cache_write_5m": 2, "cache_write_1h": 4, "cache_read": 0.1,
+          "long_prompt": {"threshold_tokens": 1000000, "input": 2, "output": 20, "cache_write_5m": 4, "cache_write_1h": 8, "cache_read": 0.2}
+        }
+      }
+    },
+    "calibration": {
+      "monthly_usd": 100,
+      "weekly_usd": 25,
+      "window_start": "2026-12-07T05:00:00Z",
+      "window_end": "2026-12-09T17:00:00Z",
+      "reading_percent": 80,
+      "api_total_usd": 40.0,
+      "factor": 0.5,
+      "computed_on": "2026-12-09"
+    }
+  }
+}
