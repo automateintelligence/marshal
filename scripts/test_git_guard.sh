@@ -115,7 +115,7 @@ for url in \
     'https://github.com/someone/marshal.git' \
     'https://github.com/automateintelligence/marshal2' \
     'https://github.com/notautomateintelligence/marshal' \
-    'https://gitlab.com/automateintelligence/marshal.git'; do
+    'https://github.com/notautomateintelligence/marshal2'; do
     with_vis PRIVATE "$url" "$sha_filled"
     check "allows look-alike $url" '[ "$rc" -eq 0 ]'
 done
@@ -178,23 +178,33 @@ with_vis PRIVATE 'https://github.com/jane/my-marshal.git' "$sha_pristine"
 check "private remote without a manifest passes" '[ "$rc" -eq 0 ]'
 mv "$work/manifest.hidden" "$repo/scripts/git-hooks/state-templates.manifest"
 
-# 8. gh missing or unable to answer: warn, block only the public Marshal repo.
+# 8. Missing gh, lookup failures and unsupported hosts fail closed for private data.
+for private_sha in "$sha_question" "$sha_settings" "$sha_settings_gone"; do
+    with_vis fail 'https://github.com/jane/leaky.git' "$private_sha"
+    check "unknown visibility refuses board data, including history" '[ "$rc" -eq 1 ]'
+    with_vis PUBLIC 'https://gitlab.com/jane/leaky.git' "$private_sha"
+    check "unverified remote host refuses board data" '[ "$rc" -eq 1 ]'
+done
 saved_gh=$MARSHAL_GH
 MARSHAL_GH="$work/no-such-gh"
+run_hook 'https://github.com/jane/leaky.git' "$sha_settings"
+check "missing gh refuses workspace settings" '[ "$rc" -eq 1 ]'
 with_vis PRIVATE 'https://github.com/jane/my-marshal.git' "$sha_filled"
-check "gh missing: other remotes pass with a warning" '[ "$rc" -eq 0 ] && printf %s "$err" | grep -q "WARNING"'
+check "gh missing: private state is refused" '[ "$rc" -eq 1 ] && printf %s "$err" | grep -q "privacy could not be verified"'
 run_hook 'https://github.com/automateintelligence/marshal.git' "$sha_filled"
 check "gh missing: public Marshal repo still refused" '[ "$rc" -eq 1 ]'
 MARSHAL_GH=$saved_gh
 with_vis fail 'https://github.com/jane/my-marshal.git' "$sha_filled"
-check "gh cannot answer: pass with a warning" '[ "$rc" -eq 0 ] && printf %s "$err" | grep -q "WARNING"'
+check "gh cannot answer: private state is refused" '[ "$rc" -eq 1 ]'
+with_vis fail 'https://github.com/jane/templates.git' "$sha_pristine"
+check "unverified remote accepts only pristine templates" '[ "$rc" -eq 0 ]'
 
 # 9. Remotes that are not on github.com are not sent to gh.
 with_vis PUBLIC "$work/somewhere/remote.git" "$sha_filled"
 check "local path remote passes" '[ "$rc" -eq 0 ]'
 check "local path remote: gh not called" '[ ! -s "$work/gh.log" ]'
 with_vis PUBLIC 'https://gitlab.com/jane/x.git' "$sha_filled"
-check "other host passes, gh not called" '[ "$rc" -eq 0 ] && [ ! -s "$work/gh.log" ]'
+check "other host refuses private data, gh not called" '[ "$rc" -eq 1 ] && [ ! -s "$work/gh.log" ]'
 
 # 10. --is-public-url mode.
 sh "$hook" --is-public-url 'git@github.com:automateintelligence/marshal.git'; rc=$?
