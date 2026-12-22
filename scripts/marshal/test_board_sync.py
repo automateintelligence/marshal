@@ -686,6 +686,44 @@ class PublishTests(Base):
 
 
 class InboxTests(Base):
+    def test_equal_time_lock_waits_for_the_exact_answer_record(self) -> None:
+        qid, at = "AT-Query-Q1", "2026-12-10T07:00:00.000Z"
+        self.save(qid, question())
+        records = sorted((bs.checksum("answers", qid, {"choice": "a", "note": n, "at": at}), n)
+                         for n in ("one", "two"))
+        low, high = records
+        self.page_answer(qid, "a", low[1], at)
+        self.marshal.sync()
+        self.save_record("locks", qid, {"answer": "a", "source": "board", "answeredAt": at,
+                         "at": "2026-12-10T07:01:00Z", "answerKey": f"{qid}~{high[0]}"})
+        plan = self.marshal.sync()
+        self.assertEqual([r["kind"] for r in plan.reports], ["lock_waits"])
+        self.assertNotIn("lockedAt", self.load(qid))
+        self.page_answer(qid, "a", high[1], at)
+        self.marshal.sync()
+        self.assertIn("lockedAt", self.load(qid))
+        self.assertEqual(self.load(qid)["answerNote"], high[1])
+
+    def test_equal_time_answers_converge_across_separate_passes(self) -> None:
+        qid, at = "AT-Query-Q1", "2026-12-10T07:00:00.000Z"
+        self.save(qid, question())
+        records = sorted((bs.checksum("answers", qid, {"choice": c, "note": "", "at": at}), c)
+                         for c in ("a", "b"))
+        low, high = records
+        self.page_answer(qid, low[1], "", at)
+        self.marshal.sync()
+        self.page_answer(qid, high[1], "", at)
+        self.marshal.sync()
+        self.assertEqual(self.load(qid)["answer"], high[1])
+        self.assertEqual(self.load(qid)["answerKey"], f"{qid}~{high[0]}")
+        self.assertEqual(len(self.marshal.sent), 2)
+        self.page_answer(qid, low[1], "", at)
+        self.marshal.sync()
+        self.assertEqual(self.load(qid)["answer"], high[1])
+        self.assertEqual(len(self.marshal.sent), 2)
+        bs.record_answer(self.qdir, qid, "a", "", "chat", T0)
+        self.assertNotIn("answerKey", self.load(qid))
+
     """Answers and locks come down a few at a time, copied by Marshal from a query's reply."""
 
     def lines(self, answers: str = "", locks: str = "") -> Path:

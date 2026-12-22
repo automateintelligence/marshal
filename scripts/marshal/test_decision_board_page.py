@@ -569,6 +569,41 @@ class PageTests(unittest.TestCase):
             )
             self.assertIn(f"Answer: {want} (", got)
 
+    def test_a_same_time_winner_arriving_after_sync_still_replaces_the_file(self) -> None:
+        qid, at = "AT-Query-Q1", "2026-12-17T19:00:00.000Z"
+        both = records("answers", {qid: {"choice": "a", "note": "", "at": at}})
+        both.update(records("answers", {qid: {"choice": "b", "note": "", "at": at}}))
+        first, winner = sorted(both)
+        for current_name in (first, winner):
+            with self.subTest(current_name=current_name):
+                got = self.run_page(
+                    {
+                        qid: answered(
+                            qid, answer=both[current_name]["choice"], answerNote="",
+                            answeredAt=at, answerKey=current_name,
+                            relayedAt="2026-12-17T19:01:00Z",
+                        )
+                    },
+                    """await T.click("Your answers (1)");
+                       return [T.text(T.card("AT-Query-Q1")), T.text(T.region("Summary"))];""",
+                    answers=both,
+                    old=True,
+                )
+                self.assertIn(f"Answer: {both[winner]['choice']} (", got[0])
+                self.assertIn(
+                    "1 answer not yet sent" if current_name == first else "0 answers not yet sent",
+                    got[1],
+                )
+
+    def test_a_same_time_record_does_not_replace_a_legacy_answer_without_a_key(self) -> None:
+        qid, at = "AT-Query-Q1", "2026-12-17T19:00:00.000Z"
+        got = self.run_page(
+            {qid: answered(qid, answer="a", answeredAt=at)},
+            """await T.click("Your answers (1)"); return T.text(T.card("AT-Query-Q1"));""",
+            answers={qid: {"choice": "b", "note": "", "at": at}},
+        )
+        self.assertIn("Answer: a (", got)
+
     def test_what_the_page_before_this_one_saved_is_carried_over_once(self) -> None:
         # Those records have no checksum and no "taken", so the sync would never ask for them.
         at = "2026-12-17T19:00:00.000Z"
@@ -1247,6 +1282,36 @@ class PageTests(unittest.TestCase):
         self.assertEqual(self.store["answers"], {})
         self.assertEqual(got[0], [])
         self.assertIn("locked", got[1].lower())
+
+    def test_a_review_names_the_exact_answer_when_two_notes_share_a_time(self) -> None:
+        qid, at = "AT-Query-Q1", "2026-12-17T19:00:00.000Z"
+        both = {}
+        for note in ("first reason", "second reason"):
+            both.update(records("answers", {qid: {"choice": "a", "note": note, "at": at}}))
+        first, winner = sorted(both)
+        for action, state in (("Lock", None), ("Archive", "archived")):
+            with self.subTest(action=action):
+                stale = {
+                    "answer": "a", "source": "board", "answeredAt": at,
+                    "at": "2026-12-17T19:01:00.000Z", "answerKey": first,
+                }
+                got = self.run_page(
+                    {qid: answered(qid, answeredAt=at, answerKey=first,
+                                   answerNote=both[first]["note"])},
+                    f"""await T.click("Your answers (1)");
+                        const before = T.text(T.card("{qid}"));
+                        await T.click("{action}", T.card("{qid}")); return before;""",
+                    answers=both,
+                    locks=records("locks", {qid: stale}),
+                    old=True,
+                )
+                self.assertIn(both[winner]["note"], got)
+                self.assertIn("not locked", got)
+                saved = self.store["locks"][qid]
+                self.assertEqual(saved["answerKey"], winner)
+                self.assertEqual(saved.get("state"), state)
+                name = qid + "~" + bs.checksum("locks", qid, saved)
+                self.assertIn(name, self.records["locks"])
 
     def test_lock_all_cannot_be_confirmed_after_the_page_loses_its_data(self) -> None:
         got = self.run_page(

@@ -79,6 +79,7 @@ there is skipped. The file is pushed before the session hears the ID.
 | `status` | `open`, `answered`, `done`, `withdrawn` |
 | `answer`, `answerNote` | the choice (`own answer` when the owner gave none); their note word for word |
 | `answeredAt`, `answerSource` | when (UTC); where: `board`, `chat`, `session`, `marshal` |
+| `answerKey` | optional board record ID (`ID~checksum`), retained to resolve equal-time answers across sync passes; cleared by a non-board answer |
 | `relayedAt`, `relayedBy` | when the session got it; from `marshal`, `session` or `migration` |
 | `doneNote` | what landed and where (required for `done`) |
 
@@ -176,7 +177,7 @@ Its output depends only on the files, the inbox, the published checksums, the se
 - **Locks** come after answers (section 13.3). A lock on a board answer that would still replace the
   file's waits for it (`lock_waits`), and until then nothing of that question is locked or relayed. Any
   other lock that fits no answer is `lock_stale`.
-- **Two answers of the same moment** (two devices): the greater record name counts, on the page too.
+- **Two answers of the same moment** (two devices): the greater record name counts, on the page too. `answerKey` preserves that order across separate passes. Legacy files without a key retain their existing equal-time answer until a newer answer arrives.
 - **Taken**: everything handled, also what was only reported, so each report comes once. Left on the
   board: answers and locks with no question file (`answer_without_question`,
   `lock_without_question`), and waiting locks.
@@ -301,8 +302,10 @@ their own, the owner saves an answer with their reason, then locks that.
 Board document `locks/<ID>~<checksum>`, written only by the page: `answer`, `source` and `answeredAt`
 as the card showed them (empty when the file has none), and `at`. It is a separate document so that a lock
 never touches the three answer fields or causes a second relay. The sync never writes `locks`.
+New reviews of a board record also carry its `answerKey`, covered last by the checksum (after any
+`state`), so two records with the same answer time and choice but different notes cannot share a lock.
 
-The plan applies board answers first, then locks. A lock counts only if `answer` and `answeredAt`
+The plan applies board answers first, then locks. A lock counts only if `answer`, `answeredAt` and any `answerKey`
 still match the file; otherwise it is reported as `lock_stale` and changes nothing, so the owner never
 locks an answer they did not see. A board answer newer than a lock is reported as `answer_on_locked`.
 `lockedAt` is the script's clock. The page is the only place to lock: a lock recorded from chat could

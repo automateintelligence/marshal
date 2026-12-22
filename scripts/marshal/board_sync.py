@@ -84,6 +84,7 @@ FIELD_ORDER = (
     "answerNote",
     "answeredAt",
     "answerSource",
+    "answerKey",
     "relayedAt",
     "relayedBy",
     "doneNote",
@@ -332,6 +333,12 @@ def _validate_state(qid: str, doc: Doc, status: object) -> list[str]:
             errors.append(f"{qid}: {name} must be a UTC time like 2026-12-09T17:04:19Z")
     if "answerSource" in doc and doc["answerSource"] not in SOURCES:
         errors.append(f"{qid}: answerSource must be one of {', '.join(SOURCES)}")
+    if "answerKey" in doc and (
+        doc.get("answerSource") != "board"
+        or not isinstance(doc["answerKey"], str)
+        or re.fullmatch(re.escape(qid) + r"~[0-9a-f]{8}", doc["answerKey"]) is None
+    ):
+        errors.append(f"{qid}: answerKey must name the current board answer record")
     if "relayedBy" in doc and doc["relayedBy"] not in RELAYERS:
         errors.append(f"{qid}: relayedBy must be one of {', '.join(RELAYERS)}")
     if ("relayedAt" in doc) != ("relayedBy" in doc):
@@ -342,6 +349,7 @@ def _validate_state(qid: str, doc: Doc, status: object) -> list[str]:
             "answerNote",
             "answeredAt",
             "answerSource",
+            "answerKey",
             "relayedAt",
             "relayedBy",
             "doneNote",
@@ -583,7 +591,7 @@ def record_answer(
         doc["answerNote"] = note
     else:
         doc.pop("answerNote", None)
-    for name in ("relayedAt", "relayedBy", "review"):
+    for name in ("relayedAt", "relayedBy", "review", "answerKey"):
         doc.pop(name, None)
     if source == "session":
         doc.update(relayedAt=stamp, relayedBy="session")
@@ -665,7 +673,7 @@ def checksum(collection: str, qid: str, data: Doc) -> str:
     # "rule" stays covered although the rules feature is off: a stray record that carries one is then
     # reported as a bad lock and taken, not refused as miscopied.
     if collection == "locks":
-        names = (*names, *(name for name in ("state", "rule") if name in data))
+        names = (*names, *(name for name in ("state", "rule", "answerKey") if name in data))
     parts = [qid, *(str(data.get(name)) for name in names)]
     return f"{zlib.crc32(chr(31).join(parts).encode('utf-8', 'replace')):08x}"
 
@@ -751,7 +759,7 @@ def _answer_fields(a: Doc) -> tuple[str, str, str] | None:
     return choice, note, at
 
 
-def _replaces(q: Doc, at: str) -> bool:
+def _replaces(q: Doc, at: str, answer_key: str = "") -> bool:
     """A board answer of this time takes the place of what the file holds. The page decides the
     same way (isPending)."""
     if q["status"] in ("done", "withdrawn"):
@@ -762,6 +770,8 @@ def _replaces(q: Doc, at: str) -> bool:
         or q.get("answerSource") == "marshal"
         or base is None
         or parse_time(at) > base
+        or (parse_time(at) == base and q.get("answerSource") == "board"
+            and bool(q.get("answerKey")) and answer_key > q["answerKey"])
     )
 
 
@@ -786,7 +796,7 @@ def _pull_answers(
             if base is None or parse_time(at) > base:
                 detail = f"answered {at} but the question is {q['status']}"
                 reports.append(_report("answer_on_closed", qid, detail))
-        elif not _replaces(q, at):
+        elif not _replaces(q, at, rec.name.split("/", 1)[1]):
             continue
         elif "lockedAt" in q:
             detail = f"answered {at} but the answer was locked {q['lockedAt']}"
@@ -799,6 +809,7 @@ def _pull_answers(
                 answer=choice or OWN_ANSWER,
                 answeredAt=at,
                 answerSource="board",
+                answerKey=rec.name.split("/", 1)[1],
             )
             if note.strip():
                 q["answerNote"] = note
@@ -812,7 +823,7 @@ def _waits(q: Doc, lock: Doc) -> bool:
         and isinstance(at, str)
         and bool(_STAMP.match(at))
         and "lockedAt" not in q
-        and _replaces(q, at)
+        and _replaces(q, at, lock.get("answerKey", ""))
     )
 
 
@@ -867,6 +878,7 @@ def _pull_locks(
             q["status"] in ("answered", "done")
             and q.get("answer") == answer
             and q.get("answeredAt", "") == answered_at
+            and ("answerKey" not in rec.data or rec.data["answerKey"] == q.get("answerKey"))
         ):
             if state is None:
                 q.pop("review", None)

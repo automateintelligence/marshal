@@ -195,12 +195,17 @@ textarea { width: 100%; box-sizing: border-box; min-height: 44px; font: inherit;
     const a = answers[q.id];
     if (!a || q.lockedAt || isClosed(q)) return false;
     if (typeof a.choice !== "string" || typeof a.note !== "string" || isNaN(Date.parse(a.at)) || !(a.choice || a.note.trim())) return false;
-    return q.status === "open" || q.answerSource === "marshal" || baseTime(q) === null || Date.parse(a.at) > baseTime(q);
+    const at = Date.parse(a.at), base = baseTime(q);
+    return q.status === "open" || q.answerSource === "marshal" || base === null || at > base ||
+      (at === base && q.answerSource === "board" && typeof q.answerKey === "string" && recordName.get(a) > q.answerKey);
   }
   const isWaiting = (q) => q.status === "open" && !isPending(q);
   function current(q) {
-    if (isPending(q)) { const a = answers[q.id]; return { answer: a.choice || OWN_ANSWER, note: a.note || "", answeredAt: a.at, source: "board" }; }
-    return { answer: q.answer || "", note: q.answerNote || "", answeredAt: q.answeredAt || "", source: q.answerSource || "" };
+    if (isPending(q)) {
+      const a = answers[q.id], name = recordName.get(a);
+      return { answer: a.choice || OWN_ANSWER, note: a.note || "", answeredAt: a.at, source: "board", answerKey: name && name.includes("~") ? name : undefined };
+    }
+    return { answer: q.answer || "", note: q.answerNote || "", answeredAt: q.answeredAt || "", source: q.answerSource || "", answerKey: q.answerKey };
   }
   // Answers from before the sync carry no source; only their text may say that Marshal gave them.
   function isMarshals(q) { const c = current(q); return c.source === "marshal" || (!c.source && /marshal's call|answered by marshal/i.test(c.answer + " " + c.note)); }
@@ -214,7 +219,8 @@ textarea { width: 100%; box-sizing: border-box; min-height: 44px; font: inherit;
   const recordName = new WeakMap();
   function reviews(q) {
     const c = current(q);
-    return isWaiting(q) ? [] : (locks[q.id] || []).filter((l) => l.answer === c.answer && l.answeredAt === c.answeredAt)
+    return isWaiting(q) ? [] : (locks[q.id] || []).filter((l) => l.answer === c.answer && l.answeredAt === c.answeredAt &&
+      (l.answerKey === undefined || l.answerKey === c.answerKey))
       .sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || (recordName.get(a) > recordName.get(b) ? 1 : -1));
   }
   function isArchived(q) {
@@ -324,8 +330,8 @@ textarea { width: 100%; box-sizing: border-box; min-height: 44px; font: inherit;
   }
   const saveAnswer = (id, { choice, note, at }) => save("answers", id, { choice, note, at });
   // DISABLED-IN-PUBLIC: rules feature: saveReview also took a rule, saved as ...(rule ? { rule } : {}).
-  const saveReview = (id, { answer, source, answeredAt, at }, state) =>
-    save("locks", id, { answer, source, answeredAt, at, ...(state ? { state } : {}) });
+  const saveReview = (id, { answer, source, answeredAt, at, answerKey }, state) =>
+    save("locks", id, { answer, source, answeredAt, at, ...(state ? { state } : {}), ...(answerKey ? { answerKey } : {}) });
 
   const saveError = (e) => (e && e.code === "invalid_argument") ? "Only the board's owner can save." :
     e === CHANGED ? "Not saved: it changed meanwhile. Look again." :
@@ -333,7 +339,7 @@ textarea { width: 100%; box-sizing: border-box; min-height: 44px; font: inherit;
   // What the owner had in front of them. A save or lock goes through only while that is still true.
   // Everything on the card counts, except the sync's own bookkeeping; current() stands in for the answer.
   function seen(q) {
-    const { status, answer, answerNote, answeredAt, answerSource, relayedAt, relayedBy, review, ...shown } = q;
+    const { status, answer, answerNote, answeredAt, answerSource, answerKey, relayedAt, relayedBy, review, ...shown } = q;
     return JSON.stringify([shown, isWaiting(q), isLocked(q), isArchived(q), current(q)]);
   }
   const CHANGED = { code: "changed" }, NOT_LOADED = { code: "not_loaded" };
@@ -367,9 +373,9 @@ textarea { width: 100%; box-sizing: border-box; min-height: 44px; font: inherit;
   async function writeReviews(items, state) {
     let done = 0; const changed = [];
     try {
-      for (const { id, was, answer, source, answeredAt } of items) {
+      for (const { id, was, answer, source, answeredAt, answerKey } of items) {
         try { confirmSeen(id, was); } catch (e) { if (e !== CHANGED) throw e; changed.push(id); continue; }
-        await saveReview(id, { answer, source, answeredAt, at: reviewTime(id) }, state); done++;
+        await saveReview(id, { answer, source, answeredAt, at: reviewTime(id), answerKey }, state); done++;
       }
       $("msg").textContent = count(done, "answer") + " " + DONE[state] + "." + (changed.length ? " " + changed.join(", ") + " changed, so not " + DONE[state] + ". Look again." : "");
     } catch (e) { $("msg").textContent = done + " of " + items.length + " " + DONE[state] + ". " + saveError(e); }
@@ -385,7 +391,7 @@ textarea { width: 100%; box-sizing: border-box; min-height: 44px; font: inherit;
       for (const q of questions) {
         const a = old.answers[q.id], l = old.locks[q.id], locked = !q.lockedAt && isLocked(q), c = current(q);
         if (a && isPending(q) && answers[q.id] === a) await saveAnswer(q.id, a);
-        if (l && locked && l.answer === c.answer && l.answeredAt === c.answeredAt) await saveReview(q.id, { ...l, source: c.source });
+        if (l && locked && l.answer === c.answer && l.answeredAt === c.answeredAt) await saveReview(q.id, { ...l, source: c.source, answerKey: c.answerKey });
       }
     } catch (e) { $("msg").textContent = "Some answers saved on the earlier page have not been passed on. Reload to try again."; }
   }
