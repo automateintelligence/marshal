@@ -29,7 +29,7 @@ fail() { echo "sweep-cron: $*" >&2; exit 1; }
 
 root="$(dirname "$(git -C "$here" rev-parse --path-format=absolute --git-common-dir)")" \
   || fail "not inside a git checkout"
-[[ "$root" =~ ^/[^[:space:]%\']*$ ]] || fail "the repo root '$root' has characters a crontab line cannot hold"
+[[ "$root" =~ ^/[A-Za-z0-9_./-]+$ ]] || fail "the repo root '$root' has characters a crontab line cannot hold safely"
 marker="# marshal-sweep $root"
 script="$root/scripts/marshal/sweep.sh"
 schedule="${MARSHAL_SWEEP_SCHEDULE:-13,28,43,58}"

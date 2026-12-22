@@ -220,6 +220,18 @@ class CronTests(Repo):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.lines(), [self.line])
 
+    def test_install_refuses_shell_metacharacters_in_the_workspace_path(self):
+        for suffix in (";echo", "$(id)", "`id`", "&echo", "\\x"):
+            with self.subTest(suffix=suffix):
+                moved = self.root + suffix
+                os.rename(self.root, moved)
+                try:
+                    r = self.cron("install", root=moved)
+                    self.assertNotEqual(r.returncode, 0)
+                    self.assertEqual(self.writes(), 0)
+                finally:
+                    os.rename(moved, self.root)
+
     def test_install_twice_keeps_one_line_and_other_lines_untouched(self):
         others = [
             'MAILTO=""',
