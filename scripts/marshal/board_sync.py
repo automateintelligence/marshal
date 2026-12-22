@@ -1181,7 +1181,7 @@ def migrate_format(qdir: Path) -> list[str]:
             doc["rec"] = ""
         text = canonical_text(doc)
         if text != raw:
-            path.write_text(text, encoding="utf-8")
+            replace_file(path, text)
             touched.append(path.stem)
     return touched
 

@@ -1223,6 +1223,23 @@ class StampTests(Base):
 
 
 class MigrationTests(Base):
+    def test_interrupted_formatting_preserves_the_original_answer(self) -> None:
+        qid = "AT-Query-Q1"
+        self.write_raw(qid, answered())
+        path = self.qdir / f"{qid}.json"
+        original = path.read_bytes()
+        real = Path.write_text
+
+        def interrupted(target: Path, text: str, *args: Any, **kwargs: Any) -> int:
+            real(target, text[: len(text) // 2], *args, **kwargs)
+            raise OSError("disk full")
+
+        with mock.patch.object(Path, "write_text", interrupted), self.assertRaises(OSError):
+            bs.migrate_format(self.qdir)
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(bs.migrate_format(self.qdir), [qid])
+        self.assertEqual(self.load(qid), answered())
+
     def write_raw(self, qid: str, doc: dict[str, Any], newline: bool = False) -> None:
         text = json.dumps(dict(sorted(doc.items())), indent=1)
         (self.qdir / f"{qid}.json").write_text(
