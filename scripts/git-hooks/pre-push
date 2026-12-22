@@ -8,7 +8,11 @@
 #   2. GitHub reports the remote repo as PUBLIC and state/ differs from the shipped templates
 #      (checked on every commit being pushed that touches state/, and on the tip).
 #      The templates are listed in scripts/git-hooks/state-templates.manifest (git blob ids).
-#      Without the manifest, any state/ file counts as different (fails closed).
+#      Without the manifest, any state/ file counts as different (fails closed). Any file that is
+#      not a template counts too, such as the Decision Board's question files in state/questions/.
+#   3. GitHub reports the remote repo as PUBLIC and a commit being pushed holds config/marshal.json
+#      (the workspace settings: the owner's name and projects). Only config/marshal.example.json
+#      may go to a public repo.
 #
 # The visibility check needs the GitHub CLI (gh). If gh is missing, or it cannot answer (not logged
 # in, no network), only check 1 applies and the hook prints a warning. Remotes that are not on
@@ -24,6 +28,7 @@ set -u
 
 PUBLIC_REPO='github.com/automateintelligence/marshal'
 MANIFEST_REL='scripts/git-hooks/state-templates.manifest'
+SETTINGS_REL='config/marshal.json'
 
 # host/owner/repo in lower case: no scheme, user info, port, "www.", trailing slash or ".git".
 normalize_url() {
@@ -91,7 +96,8 @@ case "$visibility" in
         ;;
 esac
 
-# The remote is public. Allow the push only when state/ is still exactly the shipped templates.
+# The remote is public. Allow the push only when state/ is still exactly the shipped templates and no
+# commit holds the workspace settings.
 top=$(git rev-parse --show-toplevel 2>/dev/null) || top=.
 expected=''
 if [ -r "$top/$MANIFEST_REL" ]; then
@@ -99,14 +105,19 @@ if [ -r "$top/$MANIFEST_REL" ]; then
 fi
 
 differs=0
+settings=0
 while read -r local_ref local_sha remote_ref remote_sha; do
     case "$local_sha" in *[!0]*) ;; *) continue ;; esac     # all zeros: a branch deletion
     range=$local_sha
     case "$remote_sha" in
         *[!0]*) git cat-file -e "$remote_sha^{commit}" 2>/dev/null && range="$remote_sha..$local_sha" ;;
     esac
-    commits="$local_sha $(git rev-list --full-history "$range" -- state/ 2>/dev/null)"
+    commits="$local_sha $(git rev-list --full-history "$range" -- state/ "$SETTINGS_REL" 2>/dev/null)"
     for c in $commits; do
+        if git cat-file -e "$c:$SETTINGS_REL" 2>/dev/null; then
+            settings=1
+            break 2
+        fi
         listing=$(git ls-tree -r "$c" -- state/ 2>/dev/null \
             | awk -F'\t' '{ split($1, a, " "); print a[3] "  " $2 }' | LC_ALL=C sort)
         [ -n "$listing" ] || continue                       # no state/ files in this commit
@@ -117,6 +128,15 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     done
 done
 
+if [ "$settings" -eq 1 ]; then
+    {
+        echo "PUSH REFUSED (Marshal privacy guard)."
+        echo "$norm is a PUBLIC repo on GitHub, and a commit being pushed holds $SETTINGS_REL,"
+        echo "the workspace settings (your name and your projects)."
+        echo "Make that repo private on GitHub, or push to a different PRIVATE repo."
+    } >&2
+    exit 1
+fi
 if [ "$differs" -eq 1 ]; then
     {
         echo "PUSH REFUSED (Marshal privacy guard)."

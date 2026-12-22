@@ -55,6 +55,22 @@ git -C "$repo" checkout -q "$sha_pristine"
 printf 'extra\n' > "$repo/state/extra-notes.md"
 ( cd "$repo" && git add -A && git commit -q -m "extra file in state" )
 sha_extra=$(git -C "$repo" rev-parse HEAD)
+# The Decision Board's files: a question file in state/questions/, and the workspace settings.
+git -C "$repo" checkout -q "$sha_pristine"
+mkdir -p "$repo/state/questions"
+printf '{"project": "AT", "title": "Which index?"}\n' > "$repo/state/questions/AT-Main-Q1.json"
+( cd "$repo" && git add -A && git commit -q -m "a board question" )
+sha_question=$(git -C "$repo" rev-parse HEAD)
+git -C "$repo" checkout -q "$sha_pristine"
+mkdir -p "$repo/config"
+printf '{"owner_name": "Alex"}\n' > "$repo/config/marshal.example.json"
+( cd "$repo" && git add -A && git commit -q -m "settings example only" )
+sha_example=$(git -C "$repo" rev-parse HEAD)
+printf '{"owner_name": "Alex", "projects": [{"code": "AT", "name": "Atlas"}]}\n' > "$repo/config/marshal.json"
+( cd "$repo" && git add -A && git commit -q -m "settings" )
+sha_settings=$(git -C "$repo" rev-parse HEAD)
+( cd "$repo" && git rm -q config/marshal.json && git commit -q -m "settings removed again" )
+sha_settings_gone=$(git -C "$repo" rev-parse HEAD)
 git -C "$repo" checkout -q main
 
 # with_vis VISIBILITY URL LOCAL_SHA [REMOTE_SHA]: set what the fake gh answers, then run_hook.
@@ -122,6 +138,26 @@ with_vis PUBLIC 'https://github.com/jane/leaky.git' "$sha_extra"
 check "public remote with an extra file in state/ is refused" '[ "$rc" -eq 1 ]'
 with_vis PUBLIC 'https://github.com/jane/leaky.git' "$sha_reverted"
 check "public remote with a filled commit in the history is refused" '[ "$rc" -eq 1 ]'
+
+# 4b. The Decision Board's private files never go to a public remote.
+with_vis PUBLIC 'https://github.com/jane/leaky.git' "$sha_question"
+check "public remote with a question file in state/questions/ is refused" '[ "$rc" -eq 1 ] && printf %s "$err" | grep -q "PUBLIC repo on GitHub"'
+with_vis PUBLIC 'https://github.com/jane/leaky.git' "$sha_question" "$sha_pristine"
+check "public remote, incremental push of a question file, is refused" '[ "$rc" -eq 1 ]'
+with_vis PUBLIC 'https://github.com/jane/leaky.git' "$sha_settings"
+check "public remote with config/marshal.json is refused and says why" '[ "$rc" -eq 1 ] && printf %s "$err" | grep -q "config/marshal.json"'
+with_vis PUBLIC 'https://github.com/jane/leaky.git' "$sha_settings" "$sha_example"
+check "public remote, incremental push that adds config/marshal.json, is refused" '[ "$rc" -eq 1 ]'
+with_vis PUBLIC 'https://github.com/jane/leaky.git' "$sha_settings_gone" "$sha_example"
+check "public remote with config/marshal.json in the history being pushed is refused" '[ "$rc" -eq 1 ]'
+with_vis PUBLIC 'https://github.com/jane/fork-of-templates.git' "$sha_example"
+check "public remote with only config/marshal.example.json passes" '[ "$rc" -eq 0 ]'
+with_vis PRIVATE 'https://github.com/jane/my-marshal.git' "$sha_settings"
+check "private remote with config/marshal.json passes" '[ "$rc" -eq 0 ]'
+with_vis PRIVATE 'https://github.com/jane/my-marshal.git' "$sha_question"
+check "private remote with a question file passes" '[ "$rc" -eq 0 ]'
+run_hook 'https://github.com/automateintelligence/marshal.git' "$sha_settings"
+check "the public Marshal repo refuses config/marshal.json too" '[ "$rc" -eq 1 ]'
 
 # 5. A public remote passes when state/ is still exactly the templates.
 with_vis PUBLIC 'https://github.com/jane/fork-of-templates.git' "$sha_pristine"
