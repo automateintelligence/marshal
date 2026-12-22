@@ -34,7 +34,8 @@ done
 check "state/ is byte-for-byte the shipped templates" 'diff -r "$root/state" "$ws/state" > /dev/null'
 check "CLAUDE.md still has its {{placeholders}} for the owner to fill" 'grep -q "{{OWNER}}" "$ws/CLAUDE.md"'
 for f in README.md ROADMAP.md LICENSE .claude-plugin hooks commands .github .claude scripts/usage scripts/bus docs/specs \
-         scripts/init-workspace.sh scripts/test_git_guard.sh; do
+         scripts/init-workspace.sh scripts/test_git_guard.sh \
+         docs/decision-board.html scripts/marshal config state/questions; do
     check "not copied: $f" '[ ! -e "$ws/$f" ]'
 done
 
@@ -72,8 +73,41 @@ sh "$init" "$work/ws-bus" --with-bus > "$work/out" 2>&1; rc=$?
 check "--with-bus exits 0" '[ "$rc" -eq 0 ]'
 check "--with-bus copies the bus, its design and its hook settings" '[ -f "$work/ws-bus/scripts/bus/bus.py" ] && [ -f "$work/ws-bus/docs/specs/2026-10-26-marshal-bus.md" ] && [ -f "$work/ws-bus/.claude/settings.json" ]'
 check "--with-bus does not copy the recorder" '[ ! -e "$work/ws-bus/scripts/usage" ]'
+check "--with-bus does not copy the Decision Board or its spec" '[ ! -e "$work/ws-bus/docs/decision-board.html" ] && [ ! -e "$work/ws-bus/docs/specs/2026-12-09-decision-board.md" ] && [ ! -e "$work/ws-bus/scripts/marshal" ]'
 sh "$init" "$work/ws-bus" --with-usage > "$work/out" 2>&1
 check "adding a flag later keeps the earlier pieces and adds the new one" '[ -f "$work/ws-bus/scripts/bus/bus.py" ] && [ -f "$work/ws-bus/scripts/usage/statusline-sensor.sh" ]'
+
+# 5b. The Decision Board, only when asked.
+check "without --with-board the checklist has no Decision Board section" '! grep -q "^## Decision Board" "$ws/state/checklist.md"'
+wb="$work/ws-board"
+sh "$init" "$wb" --with-board > "$work/out" 2>&1; rc=$?
+check "--with-board exits 0" '[ "$rc" -eq 0 ]'
+for f in docs/decision-board.html docs/specs/2026-12-09-decision-board.md config/marshal.example.json \
+         scripts/marshal/settings.py scripts/marshal/board_sync.py scripts/marshal/remind.py \
+         scripts/marshal/test_settings.py scripts/marshal/test_board_sync.py scripts/marshal/test_decision_board_page.py \
+         scripts/marshal/test_remind.py; do
+    check "--with-board copied $f" 'cmp -s "$root/$f" "$wb/$f"'
+done
+check "--with-board makes an empty state/questions/" '[ -d "$wb/state/questions" ] && [ -z "$(ls -A "$wb/state/questions")" ]'
+check "--with-board does not write config/marshal.json (the owner fills it in)" '[ ! -e "$wb/config/marshal.json" ]'
+check "--with-board says to fill in config/marshal.json" 'grep -q "config/marshal.json" "$work/out"'
+check "--with-board does not copy the checklist snippet itself" '[ ! -e "$wb/scripts/marshal/checklist-board.md" ]'
+check "--with-board does not copy the bus or the recorder" '[ ! -e "$wb/scripts/bus" ] && [ ! -e "$wb/scripts/usage" ] && [ ! -e "$wb/docs/specs/2026-10-26-marshal-bus.md" ]'
+check "--with-board adds the Decision Board section to the end of state/checklist.md" '[ "$(grep -c "^## Decision Board$" "$wb/state/checklist.md")" -eq 1 ] && tail -n "$(wc -l < "$root/scripts/marshal/checklist-board.md")" "$wb/state/checklist.md" | cmp -s - "$root/scripts/marshal/checklist-board.md"'
+check "the rest of state/checklist.md is the template" 'head -n "$(wc -l < "$root/state/checklist.md")" "$wb/state/checklist.md" | cmp -s - "$root/state/checklist.md"'
+printf '{"note": "the owner'"'"'s question"}\n' > "$wb/state/questions/AT-Main-Q1.json"
+cp "$wb/config/marshal.example.json" "$wb/config/marshal.json"
+sh "$init" "$wb" --with-board > "$work/out" 2>&1; rc=$?
+check "--with-board again exits 0" '[ "$rc" -eq 0 ]'
+check "--with-board again adds the checklist section only once" '[ "$(grep -c "^## Decision Board$" "$wb/state/checklist.md")" -eq 1 ] && grep -q "already has the Decision Board section" "$work/out"'
+check "--with-board again keeps the question files and the settings" '[ -f "$wb/state/questions/AT-Main-Q1.json" ] && grep -q "kept   state/questions/" "$work/out" && grep -q "kept   config/marshal.example.json" "$work/out"'
+sh "$init" "$work/ws-usage" --with-board > "$work/out" 2>&1
+check "adding --with-board later keeps the recorder" '[ -f "$work/ws-usage/scripts/usage/statusline-sensor.sh" ] && [ -f "$work/ws-usage/scripts/marshal/board_sync.py" ]'
+rm -f "$wb/config/marshal.json"
+( cd "$wb" && python3 -I scripts/marshal/test_board_sync.py && python3 -I scripts/marshal/test_settings.py ) > "$work/out" 2>&1; rc=$?
+check "the copied board and settings tests pass inside the new workspace" '[ "$rc" -eq 0 ]'
+( cd "$wb" && python3 -I scripts/marshal/board_sync.py validate ) > "$work/out" 2>&1; rc=$?
+check "without config/marshal.json the sync stops and names the file (exit 2)" '[ "$rc" -eq 2 ] && grep -q "config/marshal.json" "$work/out"'
 
 # 6. Refusals.
 sh "$init" "$root/inside-the-plugin" > "$work/out" 2>&1; rc=$?

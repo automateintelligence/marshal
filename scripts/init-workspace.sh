@@ -2,10 +2,13 @@
 # Create a new Marshal workspace: your own folder, and your own git repository, holding Marshal's
 # rules (CLAUDE.md), docs/ and state/ templates. /marshal:init runs this.
 #
-# Usage: init-workspace.sh FOLDER [--with-usage] [--with-bus]
+# Usage: init-workspace.sh FOLDER [--with-usage] [--with-bus] [--with-board]
 #   FOLDER         where the workspace goes (created if needed; a leading ~ is expanded)
 #   --with-usage   also copy the budget recorder (scripts/usage/)
 #   --with-bus     also copy the optional bus for several Marshals (scripts/bus/, docs/specs/, .claude/settings.json)
+#   --with-board   also copy the Decision Board (docs/decision-board.html, scripts/marshal/, its spec, the
+#                  settings example config/marshal.example.json), add its section to state/checklist.md
+#                  and make an empty state/questions/
 #
 # What it does: copies the template files from this plugin (or checkout) into FOLDER, never
 # overwriting a file that is already there; runs git init when FOLDER is not a repository (no
@@ -21,16 +24,18 @@ src_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 folder=''
 with_usage=0
 with_bus=0
+with_board=0
 for arg in "$@"; do
     case "$arg" in
         --with-usage) with_usage=1 ;;
         --with-bus) with_bus=1 ;;
-        -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+        --with-board) with_board=1 ;;
+        -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
         -*) echo "unknown argument: $arg" >&2; exit 1 ;;
         *) [ -z "$folder" ] || { echo "only one folder allowed" >&2; exit 1; }; folder=$arg ;;
     esac
 done
-[ -n "$folder" ] || { echo "usage: init-workspace.sh FOLDER [--with-usage] [--with-bus]" >&2; exit 1; }
+[ -n "$folder" ] || { echo "usage: init-workspace.sh FOLDER [--with-usage] [--with-bus] [--with-board]" >&2; exit 1; }
 
 case "$folder" in
     "~") folder=$HOME ;;
@@ -68,16 +73,29 @@ copy_file() {
     echo "copied $rel"
 }
 
-# copy_tree DIR [EXCLUDED-SUBDIR]: every file under DIR, minus compiled Python and the excluded subfolder.
+# copy_tree DIR [EXCLUDED ...]: every file under DIR, minus compiled Python and each excluded file or subfolder.
 copy_tree() {
-    (cd "$src_root" && find "$1" -type f ! -name '*.pyc' ! -path '*/__pycache__/*' ${2:+! -path "$2/*"} | LC_ALL=C sort) |
-        while IFS= read -r rel; do copy_file "$rel"; done
+    dir=$1; shift
+    (cd "$src_root" && find "$dir" -type f ! -name '*.pyc' ! -path '*/__pycache__/*' | LC_ALL=C sort) |
+        while IFS= read -r rel; do
+            skip=0
+            for ex in "$@"; do
+                case "$rel" in "$ex"|"$ex"/*) skip=1 ;; esac
+            done
+            [ "$skip" -eq 1 ] || copy_file "$rel"
+        done
 }
+
+# The Decision Board's files, copied only with --with-board.
+BOARD_PAGE=docs/decision-board.html
+BOARD_SPEC=docs/specs/2026-12-09-decision-board.md
+BOARD_CHECKLIST=scripts/marshal/checklist-board.md
+BOARD_HEADING='## Decision Board'
 
 copy_file CLAUDE.md
 copy_file GLOSSARY.md
 copy_file .gitignore
-copy_tree docs docs/specs
+copy_tree docs docs/specs "$BOARD_PAGE"
 copy_tree state
 copy_tree scripts/git-hooks
 copy_file scripts/install-git-hooks.sh
@@ -85,8 +103,30 @@ copy_file scripts/install-worker-rules.sh
 if [ "$with_usage" -eq 1 ]; then copy_tree scripts/usage; fi
 if [ "$with_bus" -eq 1 ]; then
     copy_tree scripts/bus
-    copy_tree docs/specs
+    copy_tree docs/specs "$BOARD_SPEC"
     copy_file .claude/settings.json
+fi
+if [ "$with_board" -eq 1 ]; then
+    copy_file "$BOARD_PAGE"
+    copy_file "$BOARD_SPEC"
+    copy_file config/marshal.example.json
+    for f in settings.py board_sync.py remind.py \
+             test_settings.py test_board_sync.py test_decision_board_page.py test_remind.py; do
+        copy_file "scripts/marshal/$f"
+    done
+    if [ -d "$target/state/questions" ]; then
+        echo "kept   state/questions/ (already there)"
+    else
+        mkdir -p "$target/state/questions"
+        echo "made   state/questions/ (empty: one file per question goes here)"
+    fi
+    # The checklist section, once: state/checklist.md is the owner's file by now, so it is appended to.
+    if [ -f "$target/state/checklist.md" ] && grep -qxF "$BOARD_HEADING" "$target/state/checklist.md"; then
+        echo "kept   state/checklist.md (it already has the Decision Board section)"
+    else
+        { printf '\n'; cat "$src_root/$BOARD_CHECKLIST"; } >> "$target/state/checklist.md"
+        echo "added  the Decision Board section to state/checklist.md"
+    fi
 fi
 
 if [ ! -e "$target/.git" ]; then
@@ -107,3 +147,10 @@ Next:
   2. Put this folder in your OWN PRIVATE GitHub repo (see the README, "Install", step 5).
      Never fork the public Marshal repo for your workspace, and never push your state/ there.
 MSG
+if [ "$with_board" -eq 1 ] && [ ! -e "$target/config/marshal.json" ]; then
+    cat <<MSG
+  3. Decision Board: copy config/marshal.example.json to config/marshal.json and fill it in
+     (your name, time zone and projects). The Decision Board section of state/checklist.md says
+     how Marshal publishes the board the first time.
+MSG
+fi
