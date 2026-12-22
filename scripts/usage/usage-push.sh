@@ -30,7 +30,8 @@
 #        0 * * * * <CHECKOUT>/scripts/usage/usage-push.sh >> <HOME>/.cache/claude/usage-push.log 2>&1
 #      (<CHECKOUT> is where you cloned this repo, <HOME> is your home folder, both absolute.)
 # The sensor (statusline-sensor.sh, see its header) must be installed too, or the reading is
-# always "stale". Needs: git, jq, GNU date, timeout (coreutils), flock (util-linux).
+# always "stale". Needs: git, jq, GNU date, timeout (coreutils), flock (util-linux), python3
+# (net_run.py, next to this script; Linux only: it reads /proc).
 set -euo pipefail
 
 remote="${MARSHAL_REMOTE:-origin}"
@@ -43,24 +44,13 @@ export GIT_TERMINAL_PROMPT=0 # cron cannot answer a password prompt; fail instea
 fail() { echo "usage-push: $*" >&2; exit 1; }
 
 # Network git commands: bounded in time, never prompting. credential.interactive is read by
-# Git Credential Manager; plain git ignores it. timeout puts git in a process group of its own
-# (its id is timeout's pid) and on time-out sends SIGTERM to that group, but it returns as soon
-# as git itself exits. A child of git that ignores SIGTERM (credential helper, ssh, alias) would
-# live on, so after a failure whatever is left of the group gets SIGTERM, 2 seconds, then
-# SIGKILL. The lock (fd 9) is closed for git, so no child can ever hold it.
+# Git Credential Manager; plain git ignores it. net_run.py runs git in a process group of its
+# own; on time-out, or when git fails and leaves a child behind (a credential helper, ssh or alias
+# that ignores SIGTERM), the group gets SIGTERM, then SIGKILL. It signals the group only while
+# git is still unreaped, so it can never reach another process group that reused the id. The
+# lock (fd 9) is closed for git, so no child can ever hold it.
 net_git() {
-  local pid rc=0
-  timeout -k 5 "$limit" git -c credential.interactive=never "$@" 9>&- &
-  pid=$!
-  wait "$pid" || rc=$?
-  if [ "$rc" -ne 0 ] && kill -TERM -- "-$pid" 2>/dev/null; then
-    for _ in 1 2 3 4 5 6 7 8 9 10; do
-      kill -0 -- "-$pid" 2>/dev/null || break
-      sleep 0.2
-    done
-    kill -KILL -- "-$pid" 2>/dev/null || true
-  fi
-  return "$rc"
+  python3 -I "$here/net_run.py" "$limit" git -c credential.interactive=never "$@" 9>&-
 }
 
 is_ssh_url() {

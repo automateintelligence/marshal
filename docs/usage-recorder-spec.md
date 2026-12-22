@@ -10,14 +10,14 @@ Goal: an hourly budget reading in `state/` that costs nothing, so Marshal's budg
 
 ## Pieces
 
-1. **Sensor.** A `statusLine` command in `~/.claude/settings.json`. First read the existing setting: if a statusline already exists, wrap it (save stdin, then call the old command with the same input), never replace it. The command adds `captured_at` (UTC, ISO) to the JSON, writes `~/.cache/claude/statusline.json.tmp`, then `mv` to `statusline.json`. It must finish in well under a second and must never fail loudly.
+1. **Sensor.** A `statusLine` command in `~/.claude/settings.json`. First read the existing setting: if a statusline already exists, wrap it (save stdin, then call the old command with the same input), never replace it. The command adds `captured_at` (UTC, ISO) to the JSON, writes `~/.cache/claude/statusline.json.tmp`, then `mv` to `statusline.json`. It must finish in well under a second and must never fail loudly. It also keeps a copy per session in `~/.cache/claude/sessions/<session_id>.json` (session id, transcript path, folder, context window, model, capture time), under a time limit, because the one combined file only holds whichever session wrote last. Nothing pushes these copies.
 2. **Courier.** A cron job every hour (also fine as a `Stop` hook; either, not both). It reads the file and turns it into one record. Rules:
    - File older than 90 minutes: write `stale` with the file's age, NOT the old percent as if current.
    - A window missing from the JSON (it drops out after its reset time): write `absent`.
    - `resets_at` already in the past: treat as absent.
-   - Convert `resets_at` to your local timezone for display, keep the UTC epoch as the truth.
+   - Convert `resets_at` to your local timezone for display (`timezone` in `config/marshal.json`, else the machine's), keep the UTC epoch as the truth.
 3. **Record.** One file with a single writer: `state/usage.md`, rewritten each run (latest reading, plain language, with the epoch fields). Append a line to `state/usage-log.md` only when the weekly percent changed by 1 point or more, or the stale/absent state changed, so git history does not fill with 24 identical commits a day.
-4. **Push.** `git pull --rebase` then commit only those two files, then push to `main`. Only the cron job ever touches them, so conflicts should not happen. If the push fails, retry next hour; never force.
+4. **Push.** `git pull --rebase` then commit only those two files, then push to `main`. Only the cron job ever touches them, so conflicts should not happen. If the push fails, retry next hour; never force. Pull and push run through `net_run.py`, which puts git in a process group of its own, ends it after a time limit, and cleans up anything a failed run left behind (a hung ssh or credential helper). It signals that group only while git is still unreaped, so it can never hit an unrelated group that was given the same id, and it returns only when the killed processes are gone.
 5. **Marshal reads** `state/usage.md` for the budget gate (checklist section 1). A stale file means the gate falls back to LIGHT.
 
 ## Known gaps to test on your machine

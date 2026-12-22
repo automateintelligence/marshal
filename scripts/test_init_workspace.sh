@@ -66,6 +66,7 @@ check "second run keeps the repository and its commit" 'git -C "$ws" rev-parse -
 sh "$init" "$work/ws-usage" --with-usage > "$work/out" 2>&1; rc=$?
 check "--with-usage exits 0" '[ "$rc" -eq 0 ]'
 check "--with-usage copies the recorder" '[ -f "$work/ws-usage/scripts/usage/statusline-sensor.sh" ] && [ -f "$work/ws-usage/scripts/usage/test_usage_recorder.py" ]'
+check "--with-usage copies the time-limit helper and its tests" '[ -f "$work/ws-usage/scripts/usage/net_run.py" ] && [ -f "$work/ws-usage/scripts/usage/test_net_run.py" ]'
 check "--with-usage does not copy the bus" '[ ! -e "$work/ws-usage/scripts/bus" ]'
 check "--with-usage copies no compiled Python" '[ -z "$(find "$work/ws-usage" -name "*.pyc" -o -name __pycache__)" ]'
 sh "$init" "$work/ws-bus" --with-bus > "$work/out" 2>&1; rc=$?

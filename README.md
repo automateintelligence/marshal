@@ -112,11 +112,11 @@ Your filled-in `state/` holds notes about your work. It must live only in your o
 | `tmux` | Marshal reads other sessions' screens (`tmux capture-pane`) and can message them |
 | `git` and the `gh` CLI (logged in: `gh auth login`) | state is committed and pushed to your private repo; PRs and issues are read with `gh`; the push guard asks `gh` whether a repo is public |
 | `sh`, `awk`, `sed`, `grep` | the plugin's SessionStart hook and `/marshal:init` (POSIX, no other dependencies) |
-| `python3` | the tests, and the optional bus |
+| `python3` | the tests, the optional bus, and the optional usage recorder |
 | `jq`, GNU `date`, `flock`, `cron` | the optional usage recorder (hourly budget reading) |
 | Codex CLI (optional) | a second opinion before Marshal decides for you (`state/checklist.md` section 12) |
 
-Developed and tested on Linux and WSL. The usage recorder uses GNU `date` and `flock`, which stock macOS does not have.
+Developed and tested on Linux and WSL. The usage recorder uses GNU `date`, `flock` and `/proc`; stock macOS does not have them.
 
 ## Without the plugin: use this repo as a template
 
@@ -207,6 +207,9 @@ scripts/install-user-skills.sh   copy the vetted skills into ~/.claude/skills (t
   statusline) and `scripts/usage/usage-push.sh` (one hourly cron line). `usage-push.sh` pushes to the git remote
   `origin` on `main`; set `MARSHAL_REMOTE` and `MARSHAL_BRANCH` for others. Why it is built this way:
   `docs/usage-recorder-spec.md`. Without it, Marshal asks you to paste `/usage` at most once a day and runs in the LIGHT tier.
+  Times are shown in the `timezone` of `config/marshal.json` (an IANA name such as `Europe/Berlin`) when that file
+  is there, else in your machine's time zone. The sensor also keeps each session's last context reading in
+  `~/.cache/claude/sessions/` on your machine.
 - **Skills.** The plugin ships them as `/marshal:handoff`, `/marshal:grilling`, `/marshal:grill-with-docs` and `/marshal:domain-modeling`. In a template clone without the plugin, `scripts/install-user-skills.sh` copies the skills in `.claude/skills/` into `~/.claude/skills` so they work in every project.
 - **Bus.** Only if you run more than one Marshal (say, laptop and server). See `scripts/bus/README.md`.
 - **Adding the recorder or the bus to a workspace made by `/marshal:init`:** run `/marshal:init <same folder>` again and answer yes. It copies only the missing files and never overwrites yours (`scripts/init-workspace.sh <folder> --with-usage` or `--with-bus` does the same from a shell).
@@ -215,6 +218,7 @@ scripts/install-user-skills.sh   copy the vetted skills into ~/.claude/skills (t
 
 ```
 python3 -I scripts/usage/test_usage_recorder.py
+python3 -I scripts/usage/test_net_run.py
 python3 -I scripts/bus/test_bus.py
 sh scripts/test_install_worker_rules.sh
 sh scripts/test_session_start_hook.sh
