@@ -117,6 +117,11 @@ while read -r local_ref local_sha remote_ref remote_sha; do
             settings=1
             break 2
         fi
+        # Questions are never templates, even if somebody regenerates the manifest in a workspace.
+        if git cat-file -e "$c:state/questions" 2>/dev/null; then
+            differs=1
+            break 2
+        fi
         listing=$(git ls-tree -r "$c" -- state/ 2>/dev/null \
             | awk -F'\t' '{ split($1, a, " "); print a[3] "  " $2 }' | LC_ALL=C sort)
         [ -n "$listing" ] || continue                       # no state/ files in this commit

@@ -144,6 +144,11 @@ with_vis PUBLIC 'https://github.com/jane/leaky.git' "$sha_question"
 check "public remote with a question file in state/questions/ is refused" '[ "$rc" -eq 1 ] && printf %s "$err" | grep -q "PUBLIC repo on GitHub"'
 with_vis PUBLIC 'https://github.com/jane/leaky.git' "$sha_question" "$sha_pristine"
 check "public remote, incremental push of a question file, is refused" '[ "$rc" -eq 1 ]'
+cp "$repo/scripts/git-hooks/state-templates.manifest" "$work/original-manifest"
+git -C "$repo" ls-tree -r "$sha_question" -- state/ | awk -F'\t' '{ split($1, a, " "); print a[3] "  " $2 }' | LC_ALL=C sort > "$repo/scripts/git-hooks/state-templates.manifest"
+with_vis PUBLIC 'https://github.com/jane/leaky.git' "$sha_question" "$sha_pristine"
+check "question files are private even if a regenerated manifest includes them" '[ "$rc" -eq 1 ]'
+cp "$work/original-manifest" "$repo/scripts/git-hooks/state-templates.manifest"
 with_vis PUBLIC 'https://github.com/jane/leaky.git' "$sha_settings"
 check "public remote with config/marshal.json is refused and says why" '[ "$rc" -eq 1 ] && printf %s "$err" | grep -q "config/marshal.json"'
 with_vis PUBLIC 'https://github.com/jane/leaky.git' "$sha_settings" "$sha_example"
