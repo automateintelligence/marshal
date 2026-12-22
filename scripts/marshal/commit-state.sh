@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Commit and push named state/ files for the headless sweep. Its only way to write to git.
+#
+#   scripts/marshal/commit-state.sh -m "<subject>" [-m "<body>"] state/<file> [state/<file> ...]
+#
+# Commits exactly the files named, each one an existing regular file directly under the repo's
+# state/ folder (no "..", no symbolic links, nothing outside state/), and nothing else, even when
+# other files are modified. Runs only in a checkout on main or on a detached HEAD (the sweep's own
+# worktree, ~/.cache/claude/marshal-sweep/wt), never on another branch; on a detached HEAD the only
+# file it publishes is state/loop-log.md (the live Marshal is the single writer of every other
+# state file). Then pushes HEAD to github main; when the push is refused it runs git pull --rebase
+# and tries again, at most COMMIT_STATE_TRIES times (default 3). The append-only state/loop-log.md
+# rebases with git's union merge (.gitattributes), so two writers' new lines both land. Network git
+# commands get COMMIT_STATE_TIMEOUT seconds each (default 60) and never prompt. With nothing new
+# to commit it still pushes earlier local commits. Exit 0 only when the push succeeded (github
+# main has every local commit), else 1 with one line on stderr. When it fails on main, the commit
+# stays local for the next try. When it fails on a detached HEAD (the sweep's worktree), the
+# worktree is reset to github/main and cleaned, so no stranded commit reaches a later fire, and
+# the precheck snapshot (MARSHAL_SWEEP_CACHE/snapshot.json) is deleted, so the next fire runs the
+# full sweep; the caller makes the change again (sweep.sh keeps its pending lines until a push
+# succeeds).
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo="$(cd "$here/../.." && pwd)"
+tries="${COMMIT_STATE_TRIES:-3}"
+limit="${COMMIT_STATE_TIMEOUT:-60}"
+export GIT_TERMINAL_PROMPT=0
+fail() { echo "commit-state: $*" >&2; exit 1; }
+give_up() { # fail; on the sweep's detached worktree, first drop every local commit and edit
+  git rebase --abort 2>/dev/null || true
+  if [ "$branch" = HEAD ]; then
+    # Publishing failed: the next fire must run the full sweep, whatever claude's exit code.
+    rm -f "${MARSHAL_SWEEP_CACHE:-$HOME/.cache/claude/marshal-sweep}/snapshot.json"
+    git reset -q --hard refs/remotes/github/main && git clean -fdq
+    fail "$1; the sweep worktree was reset to github/main, so make the change again on a later fire"
+  fi
+  fail "$1; the commit stays local for the next try"
+}
+
+msgs=() files=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -m) [ $# -ge 2 ] || fail "-m needs a message"; msgs+=(-m "$2"); shift 2 ;;
+    -*) fail "unknown option $1" ;;
+    *) files+=("$1"); shift ;;
+  esac
+done
+[ "${#msgs[@]}" -gt 0 ] || fail "a commit message (-m) is required"
+[ "${#files[@]}" -gt 0 ] || fail "name the state/ files to commit"
+
+cd "$repo"
+branch="$(git rev-parse --abbrev-ref HEAD)"
+[ "$branch" = main ] || [ "$branch" = HEAD ] \
+  || fail "this checkout is on branch $branch, not main or a detached HEAD; nothing was committed"
+for f in "${files[@]}"; do
+  [[ "$f" =~ ^state/[A-Za-z0-9._-]+$ ]] && [[ "$f" != *..* ]] \
+    || fail "$f is not a file directly under state/; nothing was committed"
+  [ -f "$f" ] && [ ! -L "$f" ] || fail "$f is not a regular file; nothing was committed"
+  # Single writer: the sweep appends to the loop log only; the live Marshal writes everything else.
+  [ "$branch" = main ] || [ "$f" = state/loop-log.md ] \
+    || fail "the sweep worktree may publish only state/loop-log.md, not $f; message Marshal instead"
+done
+
+git add -- "${files[@]}"
+if git diff --cached --quiet -- "${files[@]}"; then
+  # Nothing new, but an earlier commit may still be waiting: push it, never report success unpushed.
+  echo "commit-state: nothing new to commit; pushing any earlier local commits"
+else
+  git commit -q "${msgs[@]}" -- "${files[@]}"
+fi
+
+for ((i = 1; i <= tries; i++)); do
+  if timeout -k 5 "$limit" git push -q github HEAD:main; then
+    echo "commit-state: pushed $(git rev-parse --short HEAD) (attempt $i)"
+    exit 0
+  fi
+  [ "$i" -lt "$tries" ] || break
+  if ! timeout -k 5 "$limit" git pull -q --rebase --autostash github main; then
+    give_up "git pull --rebase failed"
+  fi
+done
+give_up "the push was refused $tries times"

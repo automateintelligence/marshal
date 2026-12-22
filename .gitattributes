@@ -1,0 +1,4 @@
+# Append-only log written by the live Marshal and the cron sweep at the same time: on a rebase or
+# merge, keep both sides' new lines (git's built-in union merge) instead of a conflict. Every other
+# state/ file has one writer, the live Marshal, so it needs no merge rule.
+state/loop-log.md merge=union
