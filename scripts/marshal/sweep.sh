@@ -55,6 +55,10 @@
 #     is MARSHAL_SWEEP_FLUSH_AFTER seconds old (default 3300, so about once an hour), whichever
 #     comes first. A flush that cannot fetch, commit or push keeps the lines for the next try; one
 #     whose commit or push fails also deletes the snapshot, so the next fire runs the full sweep.
+#     The flush's publication (commit-state.sh, with its commit hooks and signing) gets
+#     MARSHAL_SWEEP_PUBLISH_TIMEOUT seconds (default 300); past that it is stopped, whatever is
+#     left of what it started gets SIGTERM, 2 seconds, then SIGKILL, and it counts as failed
+#     ("pending-kept reason=publish-timed-out"), so a stalled commit never keeps the lock.
 #   - "changed": claude runs with the precheck's facts (changes and snapshot) appended to the
 #     prompt. The snapshot is deleted, so the next fire runs claude again, when claude fails, and
 #     separately, whatever claude's exit code, when publishing failed: commit-state.sh's push
@@ -66,7 +70,8 @@
 #
 # Test settings: MARSHAL_SWEEP_CLAUDE (the claude program), MARSHAL_SWEEP_PRECHECK (the precheck
 # program), MARSHAL_SWEEP_LOG, MARSHAL_SWEEP_TIMEOUT, MARSHAL_SWEEP_CACHE,
-# MARSHAL_SWEEP_WORKTREE, MARSHAL_SWEEP_FLUSH_AFTER, MARSHAL_PRECHECK_TIMEOUT. Setting:
+# MARSHAL_SWEEP_WORKTREE, MARSHAL_SWEEP_FLUSH_AFTER, MARSHAL_PRECHECK_TIMEOUT,
+# MARSHAL_SWEEP_PUBLISH_TIMEOUT. Setting:
 # MARSHAL_SWEEP_SETTING_SOURCES (see above).
 # Needs: Claude Code >=2.1.295, git, flock, timeout, Python >=3.10, and config/marshal.json with "timezone".
 set -uo pipefail
@@ -87,11 +92,31 @@ messages="$cache/pending-messages" # written by scripts/marshal/pending-message.
 wt="${MARSHAL_SWEEP_WORKTREE:-$cache/wt}"
 flush_after="${MARSHAL_SWEEP_FLUSH_AFTER:-3300}"
 precheck_limit="${MARSHAL_PRECHECK_TIMEOUT:-120}"
+publish_limit="${MARSHAL_SWEEP_PUBLISH_TIMEOUT:-300}"
 setting_sources="${MARSHAL_SWEEP_SETTING_SOURCES:-}"
 
 mkdir -p "$(dirname "$log")" || exit 1
 exec >>"$log" 2>&1
 stamp() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+# Run a command for at most $1 seconds, without the sweep lock (fd 9). timeout puts it in a process
+# group of its own (its id is timeout's pid) but returns as soon as the command itself exits, so
+# after a failure whatever is left of that group (a hook or signing program that ignores SIGTERM)
+# gets SIGTERM, 2 seconds, then SIGKILL. Exit 124 (or 137 after SIGKILL) means it timed out.
+bounded() {
+  local secs="$1" pid rc=0
+  shift
+  timeout -k 5 "$secs" "$@" 9>&- &
+  pid=$!
+  wait "$pid" || rc=$?
+  if [ "$rc" -ne 0 ] && kill -TERM -- "-$pid" 2>/dev/null; then
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      kill -0 -- "-$pid" 2>/dev/null || break
+      sleep 0.2
+    done
+    kill -KILL -- "-$pid" 2>/dev/null || true
+  fi
+  return "$rc"
+}
 
 cd "$repo" || { echo "$(stamp) fire-failed reason=no-repo $repo"; exit 1; }
 # One lock per repository (the absolute shared .git), so a fire from any worktree waits too.
@@ -163,7 +188,7 @@ prepare_worktree() { # the sweep's own checkout, detached at github/main; never 
 
 flush_pending() { # append the pending no-change lines to state/loop-log.md, commit and push them
   [ -s "$pending" ] || return 0
-  local log_md="$wt/state/loop-log.md" start end
+  local log_md="$wt/state/loop-log.md" start end rc=0
   if [ "$wt_state" != ready ]; then
     echo "$(stamp) pending-kept reason=fetch-failed"
     return 0
@@ -175,13 +200,20 @@ flush_pending() { # append the pending no-change lines to state/loop-log.md, com
   end=$(wc -l <"$log_md")
   # The pending file stays the record until the push lands; a failed push leaves no local commit
   # (commit-state.sh resets the worktree), so the next flush adds the lines exactly once.
-  if "$wt/scripts/marshal/commit-state.sh" -m "state/loop-log.md:$start-$end" \
-    -m "- precheck sweeps with no change, batched by scripts/marshal/sweep.sh" state/loop-log.md 9>&-; then
+  # A run stopped at the time limit may leave a half-made commit: the next prepare_worktree resets it.
+  bounded "$publish_limit" "$wt/scripts/marshal/commit-state.sh" -m "state/loop-log.md:$start-$end" \
+    -m "- precheck sweeps with no change, batched by scripts/marshal/sweep.sh" state/loop-log.md \
+    || rc=$?
+  if [ "$rc" -eq 0 ]; then
     rm -f "$pending" "$pending_since"
+    return 0
+  fi
+  if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+    echo "$(stamp) pending-kept reason=publish-timed-out after=${publish_limit}s"
   else
     echo "$(stamp) pending-kept reason=commit-or-push-failed"
-    rm -f "$cache/snapshot.json" # publishing failed: the next fire runs the full sweep
   fi
+  rm -f "$cache/snapshot.json" # publishing failed: the next fire runs the full sweep
 }
 
 waiting_messages() { # messages for the live Marshal that an earlier pass could not deliver

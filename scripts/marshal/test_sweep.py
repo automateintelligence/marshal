@@ -136,6 +136,15 @@ def read(path):
         return fh.read()
 
 
+def process_alive(pid):
+    """True while pid runs (a zombie, already dead and waiting to be reaped, counts as gone)."""
+    try:
+        with open(f"/proc/{pid}/stat") as fh:
+            return fh.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except FileNotFoundError:
+        return False
+
+
 def mark_sweep_worktree(test, wt):
     """What sweep.sh writes when it makes its worktree: the path, in the worktree's git folder."""
     gitdir = test.git(wt, "rev-parse", "--absolute-git-dir")
@@ -798,6 +807,41 @@ class SweepPendingTests(FakeSweep):
         log = self.remote_log()
         self.assertEqual(len(log), 3)  # the line once, not twice
         self.assertRegex(log[2], PENDING_LINE)
+        self.assertFalse(os.path.exists(self.pending))
+
+    def test_a_stalled_flush_is_stopped_and_never_blocks_later_fires(self):
+        """A commit hook (or signing step) that hangs and ignores SIGTERM: the flush is stopped at
+        its time limit, what it started is killed, and the lines wait for the next fire."""
+        pid_file = os.path.join(self.tmp, "hook.pid")
+        hook = os.path.join(self.root, ".git", "hooks", "pre-commit")
+        write(hook, f'#!/bin/sh\necho $$ > "{pid_file}"\ntrap "" TERM\nexec sleep 120\n', 0o755)
+        snap = os.path.join(self.cache, "snapshot.json")
+        self.precheck_says("unchanged 21\n")
+        self.sweep()
+        write(os.path.join(self.cache, "pending-since"), str(int(time.time()) - 3600))
+        write(snap, "{}")
+        try:
+            started = time.monotonic()
+            r = subprocess.run([self.script("sweep.sh")], timeout=40, check=False,
+                               env=dict(self.env, MARSHAL_SWEEP_PUBLISH_TIMEOUT="2"))
+            self.assertLess(time.monotonic() - started, 25)
+            self.assertEqual(r.returncode, 0, read(self.log))
+            self.assertIn("pending-kept reason=publish-timed-out", read(self.log))
+            self.assertEqual(len(read(self.pending).splitlines()), 2)
+            self.assertFalse(os.path.exists(snap))
+            pid = int(read(pid_file))
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline and process_alive(pid):
+                time.sleep(0.05)
+            self.assertFalse(process_alive(pid), "the stalled hook outlived the flush")
+        finally:
+            if os.path.exists(pid_file) and process_alive(int(read(pid_file))):
+                os.kill(int(read(pid_file)), 9)
+        os.remove(hook)
+        r = self.sweep()
+        self.assertEqual(r.returncode, 0, read(self.log))
+        self.assertNotIn("fire-skipped", read(self.log))
+        self.assertEqual(len(self.remote_log()), 5)
         self.assertFalse(os.path.exists(self.pending))
 
     def test_leftovers_in_the_worktree_never_reach_a_later_fire(self):
