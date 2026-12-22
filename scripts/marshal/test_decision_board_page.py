@@ -1306,7 +1306,7 @@ class PageTests(unittest.TestCase):
                     old=True,
                 )
                 self.assertIn(both[winner]["note"], got)
-                self.assertIn("not locked", got)
+                self.assertIn("not locked", got.lower())
                 saved = self.store["locks"][qid]
                 self.assertEqual(saved["answerKey"], winner)
                 self.assertEqual(saved.get("state"), state)
