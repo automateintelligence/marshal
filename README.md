@@ -96,7 +96,7 @@ OpenAI Codex: not supported yet. See [ROADMAP.md](https://github.com/automateint
 Your filled-in `state/` holds notes about your work. It must live only in your own PRIVATE repo.
 
 - Make your own private repo (install step 5, or the template route). Never fork the public Marshal repo for your workspace: a fork of a public repo is public. Never push your filled-in `state/` to the public Marshal repo.
-- `/marshal:init` makes a fresh repo with no history and no remote, and installs a git `pre-push` guard (`scripts/git-hooks/pre-push`; template users run `sh scripts/install-git-hooks.sh`). The guard refuses any push to github.com/automateintelligence/marshal (https or ssh, with or without `.git`). It also refuses a push to any repo GitHub reports as public when `state/` differs from the shipped templates. That check needs the `gh` CLI; without `gh` the guard blocks only the public Marshal repo and prints a warning.
+- `/marshal:init` makes a fresh repo with no history and no remote, and installs a git `pre-push` guard (`scripts/git-hooks/pre-push`; template users run `sh scripts/install-git-hooks.sh`). The guard refuses any push to github.com/automateintelligence/marshal (https or ssh, with or without `.git`). It also refuses a push to any repo GitHub reports as public when `state/` differs from the shipped templates. That check needs the `gh` CLI. If privacy cannot be verified (missing `gh`, a failed lookup, or another hosting service), private state and `config/marshal.json` are refused, including commits in the history being pushed. Local filesystem remotes and pristine templates remain allowed.
 - In the public Marshal repo, a GitHub Actions check (`.github/workflows/guard-state.yml`) fails any pull request that changes `state/` unless it carries the `template-change` label.
 
 ## Optional: permanent worker rules, Codex second opinion
@@ -189,6 +189,10 @@ state/                    everything Marshal knows (templates with one EXAMPLE l
   projects.md repos.md incidents.md morning-brief-template.md bus.md
 scripts/usage/            hourly budget reading from the statusline (no model call), with tests
 scripts/bus/              OPTIONAL: messages between several Marshals through one GitHub issue, with tests
+docs/decision-board.html  OPTIONAL: the Decision Board page (design: docs/specs/2026-12-09-decision-board.md)
+scripts/marshal/          OPTIONAL: the board's sync (board_sync.py), cron reminder (remind.py), settings reader
+                          (settings.py) and checklist section (checklist-board.md), with tests
+config/marshal.example.json  the workspace settings (owner, time zone, projects, board link), copied with --with-board
 scripts/marshal/suite-slot.sh  OPTIONAL: shared test slots, so sessions do not all run full suites at once (test_suite_slot.sh)
 scripts/session-start-worker-rules.sh  the hook's script: prints the worker rules as JSON, nothing if ~/.claude/CLAUDE.md already has them
 scripts/init-workspace.sh      what /marshal:init runs: copies the templates, git init, installs the push guard
@@ -214,6 +218,7 @@ scripts/install-user-skills.sh   copy the vetted skills into ~/.claude/skills (t
   `~/.cache/claude/sessions/` on your machine.
 - **Skills.** The plugin ships them as `/marshal:handoff`, `/marshal:grilling`, `/marshal:grill-with-docs` and `/marshal:domain-modeling`. In a template clone without the plugin, `scripts/install-user-skills.sh` copies the skills in `.claude/skills/` into `~/.claude/skills` so they work in every project.
 - **Bus.** Only if you run more than one Marshal (say, laptop and server). See `scripts/bus/README.md`.
+- **Decision Board.** One page where you answer every open question from your sessions. See "Decision Board" below.
 - **Test slots.** Several sessions running full test suites at once slow each other down and can run the machine out
   of memory. `suite-slot <command>` runs the command in one of four shared slots and queues the rest, roughly in arrival
   order. Get the script with `/marshal:init` (answer yes) or `scripts/init-workspace.sh <folder> --with-test-slots`, then
@@ -221,7 +226,21 @@ scripts/install-user-skills.sh   copy the vetted skills into ~/.claude/skills (t
   worker rules already tell every session to use it when it is there. `SUITE_SLOTS` changes the number of slots (set it
   the same everywhere) and `SUITE_PRIORITY=1` skips the line, for a merge check other sessions are waiting on. The
   slots are shared by the sessions of one user account.
-- **Adding an optional piece to a workspace made by `/marshal:init`:** run `/marshal:init <same folder>` again and answer yes. It copies only the missing files and never overwrites yours (`scripts/init-workspace.sh <folder> --with-usage`, `--with-bus` or `--with-test-slots` does the same from a shell). To take a newer version of a piece you already have, delete that piece's files first.
+- **Adding an optional piece to a workspace made by `/marshal:init`:** run `/marshal:init <same folder>` again and answer yes. It copies only the missing files and never overwrites yours (`scripts/init-workspace.sh <folder> --with-usage`, `--with-bus`, `--with-test-slots` or `--with-board` does the same from a shell). To take a newer version of a piece you already have, delete that piece's files first.
+
+## Decision Board
+
+A web page, published as a Claude artifact, that shows every open question from your sessions as a numbered card: who asks, why, what it blocks and what each option leads to. You answer on the card or in one line ("1a 2y 3n"). It has a Today list (blockers first, then your project order), a view by session, and a To review list where you Lock an answer (it is final) or Archive it (seen, nothing more to do; "Show archived" and "Back to review" bring it back). Marshal keeps it in sync with one file per question in `state/questions/`, the truth, and passes each answer to the session that asked, once. How Marshal runs it: the Decision Board section that `--with-board` adds to `state/checklist.md`. Design: `docs/specs/2026-12-09-decision-board.md`.
+
+What it needs:
+- **A Claude plan whose artifacts can keep a database.** The page saves your answers with the artifact `db` capability, and Marshal reads them with the artifact database tools (`db_query`, `db_write`) and publishes with `publish_files`. What we could check (the claude-artifacts tools, runtime contract 0.2.111, December 2026): the capability exists, it is declared per page, by default signed-in people who can open the page read and only Contributors and up write, and per-path rules can narrow that. What we could not check: which Claude plans include artifacts with a database. The tools and their documentation do not say. If your Marshal session has no `db_query` or `publish_files` tool, the board cannot run there.
+- **An interactive Marshal session.** Only an interactive session (or a subagent it starts) has the artifact tools. A headless `claude -p` run does not, so the optional cron reminder (`scripts/marshal/remind.py`) only wakes Marshal; it never touches the board.
+- **`config/marshal.json`**, copied from `config/marshal.example.json` and filled in: your name, your time zone (dates, Today and the times in relayed answers use it), your projects in priority order, and later the board's link. It names your projects, so it stays in your private repo: the push guard refuses to send it to a public repo.
+- `python3` 3.10 or later (standard library only). The page tests need Chrome or Chromium.
+
+Who can see the page: a new artifact is visible to its owner only. If you share it, everyone you share it with can read the page, the questions (`questions.json`), your name and project names (`board.json`) and your saved answers, because the board's database rules let anyone who can open the page read and only you write. Share it only with people who may see all of that.
+
+Not included: the rules feature of the workspace the board was built in (proposed rules from locked answers, rule hints on cards). It is switched off, not deleted: `grep -rn "DISABLED-IN-PUBLIC: rules feature"` finds every part.
 
 ## Tests
 
@@ -234,6 +253,10 @@ sh scripts/test_session_start_hook.sh
 sh scripts/test_init_workspace.sh
 sh scripts/test_git_guard.sh
 sh scripts/test_guard_state_workflow.sh
+python3 -I scripts/marshal/test_settings.py
+python3 -I scripts/marshal/test_board_sync.py
+python3 -I scripts/marshal/test_remind.py
+python3 -I scripts/marshal/test_decision_board_page.py   # needs Chrome or Chromium
 sh scripts/test_suite_slot.sh
 ```
 

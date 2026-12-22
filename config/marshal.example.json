@@ -1,0 +1,22 @@
+{
+ "_about": "Marshal workspace settings. Copy this file to config/marshal.json and fill it in. Keys that start with _ are notes and are ignored. config/marshal.json names your projects: it stays in your private workspace repo, and the push guard refuses to send it to a public repo.",
+ "owner_name": "Alex",
+ "_owner_name": "How Marshal and its pages address you.",
+ "timezone": "Europe/Berlin",
+ "_timezone": "Your IANA time zone. Dates, the board's Today and flow line, and the times in relayed answers use it.",
+ "projects": [
+  {"code": "AT", "name": "Atlas"},
+  {"code": "BC", "name": "Beacon"},
+  {"code": "MSL", "name": "Marshal"}
+ ],
+ "_projects": "Your projects in priority order (the board's Today and its project list follow it). The code is the [CODE] of session names and the first part of a question ID: capital letters and digits, starting with a letter.",
+ "board": {
+  "artifact": "",
+  "_artifact": "The Decision Board's link (https://claude.ai/artifact/...) or id, once it is published. Empty before the first publish.",
+  "marshal_session": "[MSL] OPS: Marshal",
+  "_marshal_session": "How the live Marshal session's name starts. The cron reminder (scripts/marshal/remind.py) sends its message to that session.",
+  "last_sessions": [],
+  "_last_sessions": "Session lines (a question ID without its number, such as \"BC-Roadmap\") that sort last within their project on the board."
+ },
+ "_board": "Only for the optional Decision Board (init-workspace.sh --with-board). Leave it out otherwise."
+}

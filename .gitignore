@@ -1,2 +1,4 @@
 __pycache__/
 *.pyc
+# Decision Board: the sync's inbox and outbox (scripts/marshal/board_sync.py)
+.board/
