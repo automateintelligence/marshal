@@ -1152,6 +1152,12 @@ class SweepGuardTests(unittest.TestCase):
         self.assertFalse(self.allowed("Agent", {"prompt": "edit another file"}))
         self.assertFalse(self.allowed("mcp__remote__anything", {}))
 
+    def test_github_filters_cannot_read_the_cron_login_environment(self):
+        for flags in ("--jq env", "--jq=env", "-q env", "-qenv", "-cqenv"):
+            with self.subTest(flags=flags):
+                command = "gh pr view 4 --json title " + flags
+                self.assertFalse(self.allowed("Bash", {"command": command}))
+
     def test_blocks_secret_paths_escape_globs_and_symlinks(self):
         for path in (".env", "config/login.env", self.home + "/.ssh/key", "../outside"):
             with self.subTest(path=path):

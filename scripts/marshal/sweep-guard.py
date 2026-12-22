@@ -57,9 +57,27 @@ def shell_command(command):
     if len(args) >= 3 and args[0] == "gh":
         allowed = {("pr", "list"), ("pr", "view"), ("pr", "checks"),
                    ("issue", "list"), ("issue", "view"), ("run", "list"), ("run", "view")}
-        return tuple(args[1:3]) in allowed and not any(
-            arg in ("-w", "--web") or arg.startswith("--web=") for arg in args[3:]
-        )
+        if tuple(args[1:3]) not in allowed:
+            return False
+        # gh's jq engine exposes os.Environ(), including the cron OAuth token. Do not allow
+        # evaluators, browser flags, short-option clusters or future flags by default.
+        valued = {"-R", "--repo", "--json", "--limit", "--state", "--author", "--assignee",
+                  "--base", "--head", "--label", "--search", "--app", "--milestone",
+                  "--mention", "--branch", "--user", "--workflow", "--event", "--status",
+                  "--created", "--commit", "--attempt", "--job"}
+        switches = {"--comments", "--draft", "--no-draft", "--required", "--log",
+                    "--log-failed", "--verbose", "--exit-status", "--all"}
+        i = 3
+        while i < len(args):
+            arg = args[i]
+            if arg in valued:
+                i += 1
+                if i == len(args):
+                    return False
+            elif arg.startswith("-") and arg not in switches:
+                return False
+            i += 1
+        return True
     return False
 
 

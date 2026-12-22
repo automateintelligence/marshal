@@ -274,8 +274,9 @@ errors and timeouts block the tool call. Administrator-managed policy still appl
 - use `ListAgents` and `SendMessage` to reach your live Marshal session.
 
 Bash calls must be single literal commands, without redirection, expansion, background execution or command
-chaining. Use single-quoted arguments for message text containing shell characters. GitHub browser-opening flags
-are refused.
+chaining. Use single-quoted arguments for message text containing shell characters. GitHub calls accept only
+data-selection flags (such as `--repo`, `--json`, `--limit`, `--state`, `--comments` and `--log`); browser flags,
+`--jq`/`-q` (which can read the login environment), templates and short-option clusters are refused.
 
 To widen it, edit both `scripts/marshal/sweep-settings.json` and the matching boundary in `sweep-guard.py` yourself.
 Setting `MARSHAL_SWEEP_SETTING_SOURCES=user,project,local` in the crontab line explicitly loads your ambient
