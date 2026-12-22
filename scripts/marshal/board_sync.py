@@ -11,7 +11,7 @@ a record of its own, "ID~checksum", so a wrongly copied one is refused and a mar
     board_sync.py new --project AT --line Query --draft draft.json [--remote-ref github/main]
     board_sync.py answer ID --choice a --note "..." --source chat|session|marshal
     board_sync.py plan --inbox DIR --count answers=N locks=N --out DIR [--live FILE=SHA256 ...]
-    board_sync.py stamp ID [ID ...]               record that the session got the answer
+    board_sync.py stamp --relays FILE ID [ID ...] record exactly the answers delivered from that plan
     board_sync.py migrate --format                fixed key order and final newline
 
 Every time written to a file comes from this script's own clock (datetime.now(timezone.utc)).
@@ -625,8 +625,15 @@ def _ceil_second(moment: datetime) -> datetime:
     return moment
 
 
+def relay_receipt(qid: str, doc: Doc) -> str:
+    """Identify the exact answer and destination included in a relay, independent of bookkeeping."""
+    fields = ("session", "title", "options", "answer", "answerNote", "answeredAt", "answerSource", "answerKey")
+    text = json.dumps([qid, {key: doc.get(key) for key in fields}], sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 def stamp_relayed(
-    qdir: Path, ids: list[str], now: datetime, by: str = "marshal"
+    qdir: Path, ids: list[str], now: datetime, by: str = "marshal", *, expected: dict[str, str]
 ) -> list[str]:
     """Record that these answers reached their sessions. All or none."""
     docs = load_valid(qdir)
@@ -635,6 +642,11 @@ def stamp_relayed(
         for i in ids
         if i not in docs or not is_due(docs[i])
     ]
+    problems.extend(
+        f"{qid}: answer or destination changed since the delivered plan; not stamped"
+        for qid in ids
+        if qid in docs and expected.get(qid) != relay_receipt(qid, docs[qid])
+    )
     if problems:
         raise BoardError("\n".join(problems))
     for qid in ids:
@@ -1068,6 +1080,7 @@ def make_plan(
             "title": q["title"],
             "source": q["answerSource"],
             "answeredAt": q["answeredAt"],
+            "receipt": relay_receipt(qid, q),
             "message": relay_message(q, qid, now),
         }
         for qid, q in sorted(docs.items())
@@ -1264,6 +1277,7 @@ def main(argv: list[str] | None = None) -> int:
         help="change no question file",
     )
     p = sub.add_parser("stamp")
+    p.add_argument("--relays", required=True, help="relays.json from the plan whose messages were delivered")
     p.add_argument("ids", nargs="+")
     # DISABLED-IN-PUBLIC: rules feature
     # p = sub.add_parser("rule", help="show a rule on an open card; it never answers")
@@ -1320,7 +1334,16 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "plan":
             return _cmd_plan(args, qdir)
         if args.cmd == "stamp":
-            print("\n".join(stamp_relayed(qdir, args.ids, utcnow())))
+            rows = _read_draft(args.relays).get("relays")
+            if not isinstance(rows, list) or any(
+                not isinstance(r, dict) or not isinstance(r.get("id"), str)
+                or not isinstance(r.get("receipt"), str) for r in rows
+            ):
+                raise BoardError("--relays must name the delivered plan's relays.json")
+            expected = {r["id"]: r["receipt"] for r in rows}
+            if len(expected) != len(rows):
+                raise BoardError("--relays has duplicate question IDs")
+            print("\n".join(stamp_relayed(qdir, args.ids, utcnow(), expected=expected)))
             return 0
         # DISABLED-IN-PUBLIC: rules feature
         # if args.cmd == "rule":

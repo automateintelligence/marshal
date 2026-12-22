@@ -148,7 +148,7 @@ that a checksum protects.
 7. **Mark and relay**: one `db_write` per entry of `calls` in `.board/out/taken.json`, exactly as
    listed. A refused call is left: those records come again next pass and change nothing twice. Then
    `SendMessage` each `message` of `.board/out/relays.json` word for word to its `session`. Delivered:
-   `board_sync.py stamp <ID> ...`, commit, push. Not delivered or held: no stamp; it goes out next
+   `board_sync.py stamp --relays .board/out/relays.json <ID> ...`, commit, push. Not delivered or held: no stamp; it goes out next
    pass. Due for over an hour: tell the owner once.
 8. Report to the owner what is new: answered, relayed, withdrawn, and every report of the plan
    (section 6).
@@ -200,7 +200,10 @@ line and is never worded as the owner's.
   session (a session whose name starts with `board.marshal_session`) it makes no model call and logs
   why. Missing or wrong settings: it logs `remind-failed reason=settings` and makes no model call.
 
-`relayedAt` in the file is the guard. Only the live Marshal relays and stamps, so nothing
+`relayedAt` in the file is the guard. Stamp uses `--relays .board/out/relays.json` from the delivered
+plan and checks each answer's receipt against its current content and destination before writing.
+Keep that plan until delivery is stamped; a changed answer is refused and remains due for a new pass.
+Only the live Marshal relays and stamps, so nothing
 needs a lock. One hole is left: Marshal dies between delivery and stamp. The session then gets
 the same ID and answer time again and treats it as a repeat.
 

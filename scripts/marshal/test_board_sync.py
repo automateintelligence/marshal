@@ -190,7 +190,8 @@ class Marshal:
             self.sent += delivered
             if delivered:
                 bs.stamp_relayed(
-                    self.qdir, [r["id"] for r in delivered], now + timedelta(minutes=1)
+                    self.qdir, [r["id"] for r in delivered], now + timedelta(minutes=1),
+                    expected={r["id"]: r["receipt"] for r in delivered},
                 )
         return plan
 
@@ -1161,32 +1162,56 @@ class SyncTests(Base):
 
 
 class StampTests(Base):
+    def test_receipt_checks_content_and_destination_even_when_time_is_unchanged(self) -> None:
+        qid = "AT-Query-Q1"
+        original = answered()
+        receipt = bs.relay_receipt(qid, original)
+        for changed in ({"answerNote": "revised"}, {"session": "[AT] Other session"}):
+            with self.subTest(changed=changed):
+                self.save(qid, {**original, **changed})
+                with self.assertRaisesRegex(bs.BoardError, "changed"):
+                    bs.stamp_relayed(self.qdir, [qid], T0, expected={qid: receipt})
+                self.assertTrue(bs.is_due(self.load(qid)))
+
+    def stamp_current(self, ids: list[str]) -> list[str]:
+        expected = {qid: bs.relay_receipt(qid, self.load(qid)) for qid in ids}
+        return bs.stamp_relayed(self.qdir, ids, T0, expected=expected)
+
+    def test_a_relay_receipt_cannot_stamp_a_replacement_answer(self) -> None:
+        qid = "AT-Query-Q1"
+        self.save(qid, answered())
+        plan = bs.plan_pass(self.qdir, bs.Inbox([], []), T0, {})
+        bs.record_answer(self.qdir, qid, "b", "new answer", "chat", T0)
+        with self.assertRaisesRegex(bs.BoardError, "changed"):
+            bs.stamp_relayed(self.qdir, [qid], T0, expected={qid: plan.relays[0]["receipt"]})
+        self.assertTrue(bs.is_due(self.load(qid)))
+
     def test_stamp_uses_the_clock_and_refuses_what_is_not_due(self) -> None:
         self.save("AT-Query-Q1", answered())
         self.save("AT-Query-Q2", question())
         with self.assertRaises(bs.BoardError):
-            bs.stamp_relayed(self.qdir, ["AT-Query-Q1", "AT-Query-Q2"], T0)
+            self.stamp_current(["AT-Query-Q1", "AT-Query-Q2"])
         self.assertNotIn("relayedAt", self.load("AT-Query-Q1"))  # all or none
-        bs.stamp_relayed(self.qdir, ["AT-Query-Q1"], T0)
+        self.stamp_current(["AT-Query-Q1"])
         doc = self.load("AT-Query-Q1")
         self.assertEqual(
             (doc["relayedAt"], doc["relayedBy"]), ("2026-12-10T08:00:00Z", "marshal")
         )
         with self.assertRaises(bs.BoardError):
-            bs.stamp_relayed(self.qdir, ["AT-Query-Q1"], T0)
+            self.stamp_current(["AT-Query-Q1"])
 
     def test_a_relay_is_never_stamped_before_the_answer_even_with_a_fast_phone_clock(
         self,
     ) -> None:
         self.save("AT-Query-Q1", answered(answeredAt="2026-12-10T08:00:05Z"))
-        bs.stamp_relayed(self.qdir, ["AT-Query-Q1"], T0)
+        self.stamp_current(["AT-Query-Q1"])
         self.assertFalse(bs.is_due(self.load("AT-Query-Q1")))
 
     def test_the_stamp_keeps_the_fraction_of_a_second_of_the_answer_time(self) -> None:
         # Truncating 08:00:05.123 to 08:00:05 would leave the answer due for ever.
         self.save("AT-Query-Q1", answered(answeredAt="2026-12-10T08:00:05.123Z"))
         self.save("AT-Query-Q2", answered(answeredAt="2026-12-10T07:59:59.500Z"))
-        bs.stamp_relayed(self.qdir, ["AT-Query-Q1", "AT-Query-Q2"], T0)
+        self.stamp_current(["AT-Query-Q1", "AT-Query-Q2"])
         for qid in ("AT-Query-Q1", "AT-Query-Q2"):
             self.assertFalse(bs.is_due(self.load(qid)), qid)
 
@@ -1766,9 +1791,11 @@ class RulesOffTests(Base):
 class CommandLineTests(Base):
     def test_stamp_command_and_exit_codes(self) -> None:
         self.save("AT-Query-Q1", answered())
+        out = self.tmp / "out"
+        bs.write_plan(bs.plan_pass(self.qdir, bs.Inbox([], []), T0, {}), out, T0)
         with mock.patch.object(bs, "utcnow", return_value=T0):
-            self.assertEqual(self.run_cli("stamp", "AT-Query-Q1"), 0)
-            self.assertEqual(self.run_cli("stamp", "AT-Query-Q1"), 1)
+            self.assertEqual(self.run_cli("stamp", "--relays", str(out / "relays.json"), "AT-Query-Q1"), 0)
+            self.assertEqual(self.run_cli("stamp", "--relays", str(out / "relays.json"), "AT-Query-Q1"), 1)
             self.assertEqual(
                 self.run_cli(
                     "answer", "AT-Query-Q9", "--choice", "a", "--source", "chat"
