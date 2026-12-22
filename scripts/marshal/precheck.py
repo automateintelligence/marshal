@@ -269,6 +269,8 @@ def collect_sessions(
             "stalled": False,
         }
         entries[sid] = e
+        if row["input_box"] == "unknown":
+            errors.append(f"input box of {row['name']} could not be read")
         transcript = find_transcript(projects_dir, sid)
         if transcript:
             try:
@@ -783,7 +785,7 @@ def main(argv: list[str] | None = None) -> int:
     usage_text = "unknown" if usage is None else usage
     # A required fact that could not be read in full fails the precheck: the sweep then runs
     # in full, and the last good snapshot stays the baseline for the next fire.
-    failures = [
+    failures = errors + [
         f"open PRs of {r}: {info['error']}"
         for r, info in prs.items()
         if info["state"] != "ok"

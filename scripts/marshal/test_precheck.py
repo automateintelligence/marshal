@@ -408,6 +408,24 @@ class PrecheckTests(unittest.TestCase):
         self.sys.prs({7: 0}, more_threads=(7,))
         self.assertFailed("more review threads than one page")
 
+    def test_unreadable_session_facts_fail_without_advancing_the_baseline(self):
+        self.settle()
+        write(os.path.join(self.sys.home.sessions, "broken.json"), "{")
+        self.assertFailed("unreadable session file broken.json")
+        self.assertFailed("unreadable session file broken.json")
+
+    def test_missing_transcript_fails_on_every_fire(self):
+        self.settle()
+        os.remove(self.sys.transcript(1))
+        self.assertFailed("no transcript found")
+        self.assertFailed("no transcript found")
+
+    def test_unreadable_tmux_pane_fails_on_every_fire(self):
+        self.settle()
+        os.remove(os.path.join(self.sys.tmux_dir, "%1.txt"))
+        self.assertFailed("input box")
+        self.assertFailed("input box")
+
     def test_a_different_or_newly_answered_thread_is_a_change_at_the_same_count(self):
         self.sys.prs({7: {"A": "2026-11-10T10:00:00Z"}})
         self.settle()
