@@ -6,7 +6,7 @@ Park new asks for the owner here instead of interrupting an open question (check
 
 ## Waiting for an event
 
-- (EXAMPLE, delete) A 4-hour data import in the [PROJECTA] RUN session started 2026-01-01 09:00. Next: at 13:00 read the job's output file, then nudge the session (sessions do not wake themselves when a job ends).
+- (EXAMPLE, delete) A 4-hour data import in a [PROJECTA] session started 2026-01-01 09:00. Next: at 13:00 read the job's output file, then nudge the session (sessions do not wake themselves when a job ends).
 
 ## Dated
 
