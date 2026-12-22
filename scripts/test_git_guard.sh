@@ -92,6 +92,15 @@ for url in \
 done
 with_vis PRIVATE 'https://github.com/automateintelligence/marshal.git' "$ZERO"
 check "refuses the public repo even for a branch deletion line" '[ "$rc" -eq 1 ]'
+# The cron sweep's settings (config/marshal.json: owner name, time zone, repos) never go to the public repo.
+git -C "$repo" checkout -q "$sha_pristine"
+mkdir -p "$repo/config"
+printf '{"owner_name": "Alex", "timezone": "Europe/Berlin", "watch_repos": ["alex/atlas"]}\n' > "$repo/config/marshal.json"
+( cd "$repo" && git add config/marshal.json && git commit -q -m "owner settings" )
+sha_settings=$(git -C "$repo" rev-parse HEAD)
+git -C "$repo" checkout -q main
+with_vis PRIVATE 'https://github.com/automateintelligence/marshal.git' "$sha_settings"
+check "refuses a commit with the owner's config/marshal.json to the public repo" '[ "$rc" -eq 1 ] && printf %s "$err" | grep -q "PUBLIC Marshal repo"'
 
 # 2. Look-alike addresses are not the public repo.
 for url in \
