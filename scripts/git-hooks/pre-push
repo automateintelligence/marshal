@@ -6,7 +6,7 @@
 #   1. the remote is the public Marshal repo (github.com/automateintelligence/marshal, with or
 #      without .git, https or ssh, any letter case), or
 #   2. GitHub reports the remote repo as PUBLIC and state/ differs from the shipped templates
-#      (checked on every commit being pushed that touches state/, and on the tip).
+#      or config/marshal.json contains owner settings (including in earlier pushed commits).
 #      The templates are listed in scripts/git-hooks/state-templates.manifest (git blob ids).
 #      Without the manifest, any state/ file counts as different (fails closed).
 #
@@ -105,8 +105,12 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     case "$remote_sha" in
         *[!0]*) git cat-file -e "$remote_sha^{commit}" 2>/dev/null && range="$remote_sha..$local_sha" ;;
     esac
-    commits="$local_sha $(git rev-list --full-history "$range" -- state/ 2>/dev/null)"
+    commits="$local_sha $(git rev-list --full-history "$range" -- state/ config/marshal.json 2>/dev/null)"
     for c in $commits; do
+        if git cat-file -e "$c:config/marshal.json" 2>/dev/null; then
+            echo "PUSH REFUSED (Marshal privacy guard): $norm is a PUBLIC repo on GitHub and config/marshal.json contains owner settings in the pushed history." >&2
+            exit 1
+        fi
         listing=$(git ls-tree -r "$c" -- state/ 2>/dev/null \
             | awk -F'\t' '{ split($1, a, " "); print a[3] "  " $2 }' | LC_ALL=C sort)
         [ -n "$listing" ] || continue                       # no state/ files in this commit
