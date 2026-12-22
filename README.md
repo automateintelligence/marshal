@@ -114,6 +114,7 @@ Your filled-in `state/` holds notes about your work. It must live only in your o
 | `sh`, `awk`, `sed`, `grep` | the plugin's SessionStart hook and `/marshal:init` (POSIX, no other dependencies) |
 | `python3` | the tests, and the optional bus |
 | `jq`, GNU `date`, `flock`, `cron` | the optional usage recorder (hourly budget reading) |
+| `flock`, `timeout`, `cron` | the optional cron sweep |
 | Codex CLI (optional) | a second opinion before Marshal decides for you (`state/checklist.md` section 12) |
 
 Developed and tested on Linux and WSL. The usage recorder uses GNU `date` and `flock`, which stock macOS does not have.
@@ -188,6 +189,11 @@ state/                    everything Marshal knows (templates with one EXAMPLE l
   projects.md repos.md incidents.md morning-brief-template.md bus.md
 scripts/usage/            hourly budget reading from the statusline (no model call), with tests
 scripts/bus/              OPTIONAL: messages between several Marshals through one GitHub issue, with tests
+scripts/marshal/          OPTIONAL: the cron sweep (precheck.py, sweep.sh, sweep-cron.sh, sweep-prompt.md,
+                          sweep-settings.json, commit-state.sh, pending-message.sh) and settings.py, with tests
+scripts/sessions/         input_box.py and session_records.py, which the sweep precheck reads sessions with, with tests
+config/marshal.example.json  example owner settings (name, time zone, projects); copy to config/marshal.json
+.gitattributes            union merge for state/loop-log.md, which the sweep and the live Marshal both append to
 scripts/session-start-worker-rules.sh  the hook's script: prints the worker rules as JSON, nothing if ~/.claude/CLAUDE.md already has them
 scripts/init-workspace.sh      what /marshal:init runs: copies the templates, git init, installs the push guard
 scripts/git-hooks/pre-push     the push guard (and state-templates.manifest, the list of shipped state/ files)
@@ -209,7 +215,68 @@ scripts/install-user-skills.sh   copy the vetted skills into ~/.claude/skills (t
   `docs/usage-recorder-spec.md`. Without it, Marshal asks you to paste `/usage` at most once a day and runs in the LIGHT tier.
 - **Skills.** The plugin ships them as `/marshal:handoff`, `/marshal:grilling`, `/marshal:grill-with-docs` and `/marshal:domain-modeling`. In a template clone without the plugin, `scripts/install-user-skills.sh` copies the skills in `.claude/skills/` into `~/.claude/skills` so they work in every project.
 - **Bus.** Only if you run more than one Marshal (say, laptop and server). See `scripts/bus/README.md`.
-- **Adding the recorder or the bus to a workspace made by `/marshal:init`:** run `/marshal:init <same folder>` again and answer yes. It copies only the missing files and never overwrites yours (`scripts/init-workspace.sh <folder> --with-usage` or `--with-bus` does the same from a shell).
+- **Cron sweep.** Runs the sweep from your crontab instead of a `/loop` in the Marshal session, and spends no model tokens when nothing changed. See "Cron sweep" below.
+- **Adding the recorder, the bus or the sweep to a workspace made by `/marshal:init`:** run `/marshal:init <same folder>` again and answer yes. It copies only the missing files and never overwrites yours (`scripts/init-workspace.sh <folder> --with-usage`, `--with-bus` or `--with-sweep` does the same from a shell).
+
+### Cron sweep
+
+Every 15 minutes cron runs `scripts/marshal/sweep.sh`. It first runs `scripts/marshal/precheck.py`, which reads the
+system's own records in a few seconds with no model call: the live sessions (`~/.claude/sessions`, `/proc`), each one's
+last message and input box (`tmux capture-pane`), the open PRs and unresolved review threads of the sessions' repos
+(`gh api graphql`), and the weekly usage in `state/usage.md`. When nothing changed since the last fire, no model runs:
+one "no change" line is queued for `state/loop-log.md` (committed about once an hour). When something changed, an hour
+passed, or the precheck could not read everything, it starts one headless `claude -p` pass (Sonnet) with
+`scripts/marshal/sweep-prompt.md` and the facts the precheck found. That pass writes only lines in `state/loop-log.md`
+and sends everything else to your live Marshal session by message. Details are in the header of each script.
+
+It needs: `claude`, `git`, `gh`, `tmux`, `python3`, `flock` and `timeout` (GNU coreutils), and cron.
+
+Set it up in your workspace:
+
+1. `scripts/init-workspace.sh <folder> --with-sweep` (or `/marshal:init` and answer yes). It copies the files and prints
+   the crontab line. It never installs it.
+2. `cp config/marshal.example.json config/marshal.json` and fill it in. The sweep needs `timezone` (an IANA name such as
+   `Europe/Berlin`): its log lines and the headless run's clock use it. Optional: `watch_repos`, a list of
+   `"owner/name"` repos whose open PRs it always reads, on top of the repos your live sessions are in. Commit the file.
+3. The workspace's remote must be called `github` and its branch `main` (install step 5 does this). With a remote called
+   `origin`: `git remote rename origin github`.
+4. Cron has no login. Make a long-lived token with `claude setup-token`, put
+   `CLAUDE_CODE_OAUTH_TOKEN=<token>` in a file outside the repo that only you can read (for example
+   `~/.config/marshal/cron-login.env`, `chmod 600`), and run the sweep after loading it (step 6).
+5. Install the line: `scripts/marshal/sweep-cron.sh install`. It adds
+   `13,28,43,58 * * * * <workspace>/scripts/marshal/sweep.sh # marshal-sweep <workspace>`
+   (another schedule: set `MARSHAL_SWEEP_SCHEDULE`, the minute field, for example `MARSHAL_SWEEP_SCHEDULE=0,30`).
+6. Add the login in front of the script with `crontab -e`, so the line reads
+   `13,28,43,58 * * * * . ~/.config/marshal/cron-login.env && export CLAUDE_CODE_OAUTH_TOKEN && <workspace>/scripts/marshal/sweep.sh # marshal-sweep <workspace>`.
+   A later `sweep-cron.sh install` keeps that prefix.
+7. Check it: `scripts/marshal/sweep-cron.sh status`, and the log in `~/.cache/claude/marshal-sweep.log`.
+
+Remove it: `scripts/marshal/sweep-cron.sh uninstall` (only this workspace's line; every other crontab line stays).
+
+**What the headless run may do.** The run never gets `--dangerously-skip-permissions` or any other bypass. Its
+permissions are exactly the allow list in `scripts/marshal/sweep-settings.json`, and it runs with
+`--setting-sources project,local`, so your user settings (`~/.claude/settings.json`) and their allow rules do not
+apply. Anything not on the list is refused, since nobody is there to answer a prompt. By default it may:
+
+- read files in its own worktree (a checkout of your workspace under `~/.cache/claude/marshal-sweep/wt`) and in
+  `~/.claude/projects` and `~/.claude/sessions` (session transcripts and records); never `~/.ssh`, `~/.aws`, `~/.gnupg`,
+  `~/.config/gh`, `~/.claude/.credentials.json` or `.env` files;
+- edit one file, `state/loop-log.md`, and publish it only through `scripts/marshal/commit-state.sh` (which commits
+  nothing else from the sweep's worktree and pushes to `github main`), plus `git pull --rebase github main`,
+  `git status`, `git log --oneline -20` and `git diff --stat`;
+- save and list undelivered messages with `scripts/marshal/pending-message.sh`;
+- read tmux (`tmux capture-pane`, `tmux ls`, `list-sessions`, `list-windows -a`, `list-panes -a`), never `send-keys` or `kill-*`;
+- read GitHub with `gh pr list|view|checks`, `gh issue list|view`, `gh run list|view`;
+- run `date` and `date -u`;
+- use `ListAgents` and `SendMessage` to reach your live Marshal session.
+
+To widen it, edit `scripts/marshal/sweep-settings.json` yourself (for example add `Read(~/projects/**)` so it can read
+your project clones). To let your user settings apply too, which adds whatever they allow, set
+`MARSHAL_SWEEP_SETTING_SOURCES=user,project,local` in the crontab line.
+
+The sweep was built with a second job, restarting sessions that had compacted their context too often. The public
+sweep ships without it: those parts are commented out and marked `DISABLED-IN-PUBLIC: session restart`
+(`grep -rn DISABLED-IN-PUBLIC scripts`).
 
 ## Tests
 
@@ -221,6 +288,11 @@ sh scripts/test_session_start_hook.sh
 sh scripts/test_init_workspace.sh
 sh scripts/test_git_guard.sh
 sh scripts/test_guard_state_workflow.sh
+python3 -I scripts/marshal/test_settings.py
+python3 -I scripts/marshal/test_precheck.py
+python3 -I scripts/marshal/test_sweep.py
+python3 -I scripts/sessions/test_input_box.py
+python3 -I scripts/sessions/test_session_records.py
 ```
 
 No network and no real clock: the suites use fakes, local repositories and fixed times.
