@@ -849,6 +849,69 @@ class SweepPendingTests(FakeSweep):
         self.assertEqual(len(self.remote_log()), 5)
         self.assertFalse(os.path.exists(self.pending))
 
+    def overdue_line_and_waiting_message(self):
+        """One pending line over an hour old, and a message that makes an unchanged fire start claude."""
+        self.precheck_says("unchanged 21\n")
+        self.sweep()
+        write(os.path.join(self.cache, "pending-since"), str(int(time.time()) - 3600))
+        write(os.path.join(self.cache, "pending-messages", "note.md"), "hello\n")
+
+    def first_publication(self, before, action):
+        """The sweep's worktree runs a commit-state.sh that, the first time only, runs action just
+        before the line that starts with before; every later time it is the real one."""
+        path = self.script("commit-state.sh")
+        done = os.path.join(self.tmp, "first-publication")
+        text = read(path)
+        self.assertEqual(text.count("\n" + before), 1)
+        once = f'[ -e "{done}" ] || {{ touch "{done}"; {action}; }}'
+        write(path, text.replace("\n" + before, f"\n{once}\n{before}"), 0o755)
+        self.git(self.root, "commit", "-q", "-am", "commit tool")
+        self.git(self.root, "push", "-q", "github", "main")
+
+    def assert_the_two_lines_land_once(self):
+        """After one more fire the two fires' two lines are on github main and nothing waits."""
+        self.precheck_says("changed 21\n" + FACTS + "\n")
+        self.assertEqual(self.sweep().returncode, 0, read(self.log))
+        lines = [ln for ln in self.remote_log() if "(precheck)" in ln]
+        self.assertEqual(len(lines), 2, self.remote_log())
+        self.assertFalse(os.path.exists(self.pending))
+        self.assertFalse(os.path.exists(os.path.join(self.cache, "pending-since")))
+
+    def test_a_flush_that_failed_is_not_tried_again_in_the_same_fire(self):
+        """The first try is stopped before it commits, so its lines are still in the worktree; a
+        second try would add them again and publish them twice."""
+        self.first_publication("git add --", "exec sleep 60")
+        self.overdue_line_and_waiting_message()
+        r = self.sweep(MARSHAL_SWEEP_PUBLISH_TIMEOUT="2")
+        self.assertEqual(r.returncode, 0, read(self.log))
+        self.assertEqual(read(self.log).count("pending-kept"), 1, read(self.log))
+        self.assertEqual(len(self.calls()), 1)  # the message still went out
+        self.assert_the_two_lines_land_once()
+
+    def test_a_push_that_landed_but_reported_a_failure_is_not_published_again(self):
+        self.first_publication("for ((i = 1;", "git push -q github HEAD:main; exit 1")
+        self.overdue_line_and_waiting_message()
+        self.assertEqual(self.sweep().returncode, 0, read(self.log))
+        self.assertIn("pending-kept reason=commit-or-push-failed", read(self.log))
+        self.assert_the_two_lines_land_once()
+
+    def test_a_push_that_landed_before_the_flush_was_stopped_is_not_published_again(self):
+        self.first_publication("for ((i = 1;", "git push -q github HEAD:main; exec sleep 60")
+        self.overdue_line_and_waiting_message()
+        r = self.sweep(MARSHAL_SWEEP_PUBLISH_TIMEOUT="5")
+        self.assertEqual(r.returncode, 0, read(self.log))
+        self.assertIn("pending-kept reason=publish-timed-out", read(self.log))
+        self.assert_the_two_lines_land_once()
+
+    def test_lines_the_pass_published_after_a_stopped_flush_are_not_published_again(self):
+        """The pass commits state/loop-log.md with the lines the stopped flush left in it."""
+        self.first_publication("git add --", "exec sleep 60")
+        self.overdue_line_and_waiting_message()
+        r = self.sweep(MARSHAL_SWEEP_PUBLISH_TIMEOUT="2", FAKE_CLAUDE_WRITE="- pass note")
+        self.assertEqual(r.returncode, 0, read(self.log))
+        self.assertEqual(self.remote_log().count("- pass note"), 1)
+        self.assert_the_two_lines_land_once()
+
     def test_leftovers_in_the_worktree_never_reach_a_later_fire(self):
         self.sweep()  # makes the worktree
         write(

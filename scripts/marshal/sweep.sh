@@ -55,6 +55,8 @@
 #     is MARSHAL_SWEEP_FLUSH_AFTER seconds old (default 3300, so about once an hour), whichever
 #     comes first. A flush that cannot fetch, commit or push keeps the lines for the next try; one
 #     whose commit or push fails also deletes the snapshot, so the next fire runs the full sweep.
+#     A fire tries at most one flush, and a flush leaves out lines github/main already holds (a push
+#     can land although it was reported as failed), so lines that landed are not published again.
 #     The flush's publication (commit-state.sh, with its commit hooks and signing) gets
 #     MARSHAL_SWEEP_PUBLISH_TIMEOUT seconds (default 300); past that it is stopped, whatever is
 #     left of what it started gets SIGTERM, 2 seconds, then SIGKILL, and it counts as failed
@@ -186,21 +188,35 @@ prepare_worktree() { # the sweep's own checkout, detached at github/main; never 
   if [ "$fetched" = yes ]; then wt_state=ready; else wt_state=stale; fi
 }
 
+flush_tried=no
 flush_pending() { # append the pending no-change lines to state/loop-log.md, commit and push them
   [ -s "$pending" ] || return 0
-  local log_md="$wt/state/loop-log.md" start end rc=0
+  # Once per fire: after a failed try the worktree may still hold the lines (it is reset once per fire).
+  [ "$flush_tried" = no ] || return 0
+  flush_tried=yes
+  local log_md="$wt/state/loop-log.md" lines start end rc=0
   if [ "$wt_state" != ready ]; then
     echo "$(stamp) pending-kept reason=fetch-failed"
     return 0
   fi
   [ -f "$log_md" ] || { echo "$(stamp) pending-kept reason=no-loop-log"; return 0; }
+  # The worktree is github/main as fetched by this fire: a line already in its log landed earlier,
+  # although that try was reported as failed or was stopped.
+  lines="$(LC_ALL=C grep -vxF -f "$log_md" -- "$pending")" || rc=$?
+  if [ "$rc" -gt 1 ]; then echo "$(stamp) pending-kept reason=compare-failed"; return 0; fi
+  if [ -z "$lines" ]; then
+    echo "$(stamp) pending-dropped reason=already-published"
+    rm -f "$pending" "$pending_since"
+    return 0
+  fi
+  rc=0
   if [ -s "$log_md" ] && [ -n "$(tail -c 1 "$log_md")" ]; then echo >>"$log_md"; fi
   start=$(($(wc -l <"$log_md") + 1))
-  cat "$pending" >>"$log_md" || { echo "$(stamp) pending-kept reason=append-failed"; return 0; }
+  printf '%s\n' "$lines" >>"$log_md" || { echo "$(stamp) pending-kept reason=append-failed"; return 0; }
   end=$(wc -l <"$log_md")
   # The pending file stays the record until the push lands; a failed push leaves no local commit
   # (commit-state.sh resets the worktree), so the next flush adds the lines exactly once.
-  # A run stopped at the time limit may leave a half-made commit: the next prepare_worktree resets it.
+  # A run stopped at the time limit may leave a half-made commit: the next fire's prepare_worktree resets it.
   bounded "$publish_limit" "$wt/scripts/marshal/commit-state.sh" -m "state/loop-log.md:$start-$end" \
     -m "- precheck sweeps with no change, batched by scripts/marshal/sweep.sh" state/loop-log.md \
     || rc=$?
