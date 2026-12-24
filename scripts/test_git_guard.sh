@@ -108,6 +108,23 @@ for url in \
 done
 with_vis PRIVATE 'https://github.com/automateintelligence/marshal.git' "$ZERO"
 check "refuses the public repo even for a branch deletion line" '[ "$rc" -eq 1 ]'
+# The cron sweep's settings (config/marshal.json: owner name, time zone, repos) never go to the public repo.
+git -C "$repo" checkout -q "$sha_pristine"
+mkdir -p "$repo/config"
+printf '{"owner_name": "Alex", "timezone": "Europe/Berlin", "watch_repos": ["alex/atlas"]}\n' > "$repo/config/marshal.json"
+( cd "$repo" && git add config/marshal.json && git commit -q -m "owner settings" )
+sha_settings=$(git -C "$repo" rev-parse HEAD)
+( cd "$repo" && git rm -q config/marshal.json && git commit -q -m "remove owner settings" )
+sha_settings_removed=$(git -C "$repo" rev-parse HEAD)
+git -C "$repo" checkout -q main
+with_vis PRIVATE 'https://github.com/automateintelligence/marshal.git' "$sha_settings"
+check "refuses a commit with the owner's config/marshal.json to the public repo" '[ "$rc" -eq 1 ] && printf %s "$err" | grep -q "PUBLIC Marshal repo"'
+with_vis PUBLIC 'https://github.com/jane/leaky.git' "$sha_settings" "$sha_pristine"
+check "refuses owner settings to any public repo with pristine state" '[ "$rc" -eq 1 ] && printf %s "$err" | grep -q "config/marshal.json"'
+with_vis PUBLIC 'https://github.com/jane/leaky.git' "$sha_settings_removed" "$sha_pristine"
+check "refuses owner settings leaked through history even after removal" '[ "$rc" -eq 1 ]'
+with_vis PRIVATE 'https://github.com/jane/private.git' "$sha_settings"
+check "allows owner settings in the intended private workspace" '[ "$rc" -eq 0 ]'
 
 # 2. Look-alike addresses are not the public repo.
 for url in \

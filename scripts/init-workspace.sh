@@ -2,7 +2,7 @@
 # Create a new Marshal workspace: your own folder, and your own git repository, holding Marshal's
 # rules (CLAUDE.md), docs/ and state/ templates. /marshal:init runs this.
 #
-# Usage: init-workspace.sh FOLDER [--with-usage] [--with-bus] [--with-test-slots] [--with-board] [--with-cost-board]
+# Usage: init-workspace.sh FOLDER [--with-usage] [--with-bus] [--with-test-slots] [--with-board] [--with-cost-board] [--with-sweep]
 #   FOLDER         where the workspace goes (created if needed; a leading ~ is expanded)
 #   --with-usage   also copy the budget recorder (scripts/usage/, without the Cost Board)
 #   --with-bus     also copy the optional bus for several Marshals (scripts/bus/, docs/specs/, .claude/settings.json)
@@ -13,9 +13,12 @@
 #   --with-cost-board  also copy the Cost Board (usage and estimated cost per session per day), its spec,
 #                  scripts/marshal/settings.py and config/marshal.example.json; config/marshal.json is made
 #                  from the example only when it is missing
+#   --with-sweep   also copy the cron sweep (its files in scripts/marshal/, scripts/sessions/, .gitattributes,
+#                  config/marshal.example.json); prints the crontab line, never installs it
 #
 # What it does: copies the template files from this plugin (or checkout) into FOLDER, keeping
-# existing files; --with-board and --with-cost-board upgrade the known pre-board guard with backups,
+# existing files; --with-board, --with-cost-board and --with-sweep upgrade the known pre-board guard with
+# backups, --with-sweep also upgrades the known pre-sweep scripts/marshal/settings.py with a backup,
 # and --with-board adds .board/ to .gitignore. Runs git init when FOLDER is not a repository (no
 # history, no remote); installs the privacy guard as .git/hooks/pre-push (scripts/install-git-hooks.sh).
 # It never commits and never pushes. Run it again later with a flag to add an optional piece.
@@ -32,6 +35,7 @@ with_bus=0
 with_test_slots=0
 with_board=0
 with_cost_board=0
+with_sweep=0
 for arg in "$@"; do
     case "$arg" in
         --with-usage) with_usage=1 ;;
@@ -39,12 +43,13 @@ for arg in "$@"; do
         --with-test-slots) with_test_slots=1 ;;
         --with-board) with_board=1 ;;
         --with-cost-board) with_cost_board=1 ;;
-        -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
+        --with-sweep) with_sweep=1 ;;
+        -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
         -*) echo "unknown argument: $arg" >&2; exit 1 ;;
         *) [ -z "$folder" ] || { echo "only one folder allowed" >&2; exit 1; }; folder=$arg ;;
     esac
 done
-[ -n "$folder" ] || { echo "usage: init-workspace.sh FOLDER [--with-usage] [--with-bus] [--with-test-slots] [--with-board] [--with-cost-board]" >&2; exit 1; }
+[ -n "$folder" ] || { echo "usage: init-workspace.sh FOLDER [--with-usage] [--with-bus] [--with-test-slots] [--with-board] [--with-cost-board] [--with-sweep]" >&2; exit 1; }
 
 case "$folder" in
     "~") folder=$HOME ;;
@@ -111,7 +116,7 @@ copy_file GLOSSARY.md
 copy_file .gitignore
 copy_tree docs docs/specs "$BOARD_PAGE"
 copy_tree state
-# A board or Cost Board added to an older workspace needs the guard that protects its new settings file.
+# A board, Cost Board or cron sweep added to an older workspace needs the guard that protects its new settings file.
 # Recognize the exact shipped pre-board version; a header alone would also match user edits.
 legacy_guard=856f78a81e7b87408cdf2adcd7b5c32b049c3533
 guard_source="$target/scripts/git-hooks/pre-push"
@@ -125,11 +130,11 @@ guard_backup_available() {
     fi
 }
 needs_settings_guard=0
-if [ "$with_board" -eq 1 ] || [ "$with_cost_board" -eq 1 ]; then needs_settings_guard=1; fi
+if [ "$with_board" -eq 1 ] || [ "$with_cost_board" -eq 1 ] || [ "$with_sweep" -eq 1 ]; then needs_settings_guard=1; fi
 if [ "$needs_settings_guard" -eq 1 ] && [ -e "$guard_source" ] &&
    ! cmp -s "$guard_source" "$src_root/scripts/git-hooks/pre-push"; then
     if ! is_legacy_guard "$guard_source"; then
-        echo "Privacy guard NOT installed: $guard_source is customized or unknown; merge the current guard before adding the Decision Board or the Cost Board." >&2
+        echo "Privacy guard NOT installed: $guard_source is customized or unknown; merge the current guard before adding the Decision Board, the Cost Board or the cron sweep." >&2
         exit 3
     fi
     guard_backup_available "$guard_source"
@@ -194,6 +199,29 @@ if [ "$with_cost_board" -eq 1 ]; then
         echo "copied config/marshal.json (EXAMPLE values: set your name, time zone and projects)"
     fi
 fi
+if [ "$with_sweep" -eq 1 ]; then
+    # A board or Cost Board workspace may hold the settings.py shipped before the sweep, which lacks the
+    # commands sweep.sh calls. Replace that exact version; the current one does all it did.
+    settings_py="$target/scripts/marshal/settings.py"
+    presweep_settings=07bd5bab486b09b7b60b592a6016486e7dd3e878
+    if [ -f "$settings_py" ] && ! cmp -s "$settings_py" "$src_root/scripts/marshal/settings.py"; then
+        if [ "$(git hash-object --no-filters "$settings_py")" = "$presweep_settings" ] &&
+           { [ ! -e "$settings_py.bak" ] || cmp -s "$settings_py" "$settings_py.bak"; }; then
+            cp -p "$settings_py" "$settings_py.bak"
+            cp -p "$src_root/scripts/marshal/settings.py" "$settings_py"
+            echo "updated scripts/marshal/settings.py (prior version saved as settings.py.bak)"
+        else
+            echo "NOTE   scripts/marshal/settings.py differs from the plugin's: the sweep needs its get and cache commands, so merge $src_root/scripts/marshal/settings.py"
+        fi
+    fi
+    for f in precheck.py sweep.sh sweep-cron.sh sweep-prompt.md sweep-settings.json sweep-guard.py commit-state.sh \
+             pending-message.sh settings.py test_precheck.py test_sweep.py test_settings.py; do
+        copy_file "scripts/marshal/$f"
+    done
+    copy_tree scripts/sessions
+    copy_file .gitattributes
+    copy_file config/marshal.example.json
+fi
 
 if [ ! -e "$target/.git" ]; then
     git init -q -b main "$target" 2> /dev/null || git init -q "$target"
@@ -249,5 +277,22 @@ if [ "$with_test_slots" -eq 1 ]; then
     cat <<MSG
   $step. Test slots: so every session on this machine can use them, run once:
      mkdir -p ~/.local/bin && ln -s "$target/scripts/marshal/suite-slot.sh" ~/.local/bin/suite-slot
+MSG
+    step=$((step + 1))
+fi
+if [ "$with_sweep" -eq 1 ]; then
+    if [ "$made_settings" -eq 1 ] || { [ "$with_board" -eq 1 ] && [ ! -e "$target/config/marshal.json" ]; }; then
+        sweep_settings='fill in config/marshal.json (step 3)'
+    elif [ -e "$target/config/marshal.json" ]; then
+        sweep_settings='check that config/marshal.json is filled in'
+    else
+        sweep_settings='copy config/marshal.example.json to config/marshal.json and fill it in'
+    fi
+    cat <<MSG
+  $step. Cron sweep: copied but NOT installed. Before installing it: $sweep_settings
+     (your name, time zone and projects), name the remote "github", and give cron a login
+     (the plugin's README.md, "Cron sweep"). Install it with:   scripts/marshal/sweep-cron.sh install
+     which adds this crontab line (remove it with: scripts/marshal/sweep-cron.sh uninstall):
+       13,28,43,58 * * * * $target/scripts/marshal/sweep.sh # marshal-sweep $target
 MSG
 fi

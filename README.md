@@ -115,6 +115,7 @@ Your filled-in `state/` holds notes about your work. It must live only in your o
 | `python3` | the tests, the optional bus, the optional usage recorder, and the optional Cost Board (3.10 or newer) |
 | `jq`, GNU `date`, `flock`, `cron` | the optional usage recorder (hourly budget reading) |
 | `bash` 4.1 or newer, `flock` | the optional test slots |
+| `flock`, `timeout`, `cron` | the optional cron sweep |
 | Codex CLI (optional) | a second opinion before Marshal decides for you (`state/checklist.md` section 12) |
 
 Developed and tested on Linux and WSL. The usage recorder uses GNU `date`, `flock` and `/proc`, and the test slots use `flock`; stock macOS does not have them.
@@ -192,10 +193,14 @@ scripts/usage/            hourly budget reading from the statusline (no model ca
 scripts/bus/              OPTIONAL: messages between several Marshals through one GitHub issue, with tests
 docs/decision-board.html  OPTIONAL: the Decision Board page (design: docs/specs/2026-12-09-decision-board.md)
 scripts/marshal/          OPTIONAL: the board's sync (board_sync.py), cron reminder (remind.py), settings reader
-                          (settings.py, which the Cost Board uses too) and checklist section (checklist-board.md), with tests
+                          (settings.py, which the Cost Board and the cron sweep use too) and checklist section (checklist-board.md), with tests
 config/marshal.example.json  the workspace settings (owner, time zone, projects, board link, Cost Board prices),
-                          copied with --with-board or --with-cost-board
+                          copied with --with-board, --with-cost-board or --with-sweep
 scripts/marshal/suite-slot.sh  OPTIONAL: shared test slots, so sessions do not all run full suites at once (test_suite_slot.sh)
+scripts/marshal/sweep.sh  OPTIONAL: the cron sweep, with precheck.py, sweep-cron.sh, sweep-prompt.md, sweep-settings.json,
+                          sweep-guard.py, commit-state.sh and pending-message.sh, with tests
+scripts/sessions/         input_box.py and session_records.py, which the sweep's precheck reads sessions with, with tests
+.gitattributes            union merge for state/loop-log.md, which the sweep and the live Marshal both append to
 scripts/session-start-worker-rules.sh  the hook's script: prints the worker rules as JSON, nothing if ~/.claude/CLAUDE.md already has them
 scripts/init-workspace.sh      what /marshal:init runs: copies the templates, git init, installs the push guard
 scripts/git-hooks/pre-push     the push guard (and state-templates.manifest, the list of shipped state/ files)
@@ -222,6 +227,7 @@ scripts/install-user-skills.sh   copy the vetted skills into ~/.claude/skills (t
 - **Bus.** Only if you run more than one Marshal (say, laptop and server). See `scripts/bus/README.md`.
 - **Cost Board.** Shows which sessions use your weekly limit: tokens and an estimate at API list prices for each session and day, read from the transcripts on this machine. Add it with `/marshal:init <same folder>` (answer yes) or `scripts/init-workspace.sh <folder> --with-cost-board`, set your name, time zone and projects in `config/marshal.json`, then run `python3 scripts/usage/cost_board.py` (Python 3.10 or newer; it writes `state/cost-board.md`). Without the budget recorder, add `--since` and `--until` dates. The prices in the example settings are Anthropic's public list prices with the date they were read: check them. A Plan $ column, scaled to your subscription, appears after `--calibrate`. It has its own flag, not `--with-usage`, because it needs a settings file and none of the recorder's `jq`, `cron` or statusline setup. Details: `docs/specs/2026-12-09-cost-board.md`. Like `--with-board`, adding it to a workspace made before the Decision Board replaces the old shipped push guard with the current one (keeping `.bak` copies), so `config/marshal.json` is guarded.
 - **Decision Board.** One page where you answer every open question from your sessions. See "Decision Board" below.
+- **Cron sweep.** Runs the sweep from your crontab instead of a `/loop` in the Marshal session, and spends no model tokens when nothing changed. See "Cron sweep" below.
 - **Test slots.** Several sessions running full test suites at once slow each other down and can run the machine out
   of memory. `suite-slot <command>` runs the command in one of four shared slots and queues the rest, roughly in arrival
   order. Get the script with `/marshal:init` (answer yes) or `scripts/init-workspace.sh <folder> --with-test-slots`, then
@@ -229,7 +235,7 @@ scripts/install-user-skills.sh   copy the vetted skills into ~/.claude/skills (t
   worker rules already tell every session to use it when it is there. `SUITE_SLOTS` changes the number of slots (set it
   the same everywhere) and `SUITE_PRIORITY=1` skips the line, for a merge check other sessions are waiting on. The
   slots are shared by the sessions of one user account.
-- **Adding an optional piece to a workspace made by `/marshal:init`:** run `/marshal:init <same folder>` again and answer yes. It copies only the missing files and never overwrites yours (`scripts/init-workspace.sh <folder> --with-usage`, `--with-bus`, `--with-test-slots`, `--with-board` or `--with-cost-board` does the same from a shell). To take a newer version of a piece you already have, delete that piece's files first.
+- **Adding an optional piece to a workspace made by `/marshal:init`:** run `/marshal:init <same folder>` again and answer yes. It copies only the missing files and never overwrites yours (`scripts/init-workspace.sh <folder> --with-usage`, `--with-bus`, `--with-test-slots`, `--with-board`, `--with-cost-board` or `--with-sweep` does the same from a shell). To take a newer version of a piece you already have, delete that piece's files first.
 
 ## Decision Board
 
@@ -244,6 +250,77 @@ What it needs:
 Who can see the page: a new artifact is visible to its owner only. If you share it, everyone you share it with can read the page, the questions (`questions.json`), your name and project names (`board.json`) and your saved answers, because the board's database rules let anyone who can open the page read and only you write. Share it only with people who may see all of that.
 
 Not included: the rules feature of the workspace the board was built in (proposed rules from locked answers, rule hints on cards). It is switched off, not deleted: `grep -rn "DISABLED-IN-PUBLIC: rules feature"` finds every part.
+
+## Cron sweep
+
+Every 15 minutes cron runs `scripts/marshal/sweep.sh`. It first runs `scripts/marshal/precheck.py`, which reads the
+system's own records in a few seconds with no model call: the live sessions (`~/.claude/sessions`, `/proc`), each one's
+last message and input box (`tmux capture-pane`), the open PRs and unresolved review threads of the sessions' repos
+(`gh api graphql`), and the weekly usage in `state/usage.md`. When nothing changed since the last fire, no model runs:
+one "no change" line is queued for `state/loop-log.md` (committed about once an hour). When something changed, an hour
+passed, or the precheck could not read everything, it starts one headless `claude -p` pass (Sonnet) with
+`scripts/marshal/sweep-prompt.md` and the facts the precheck found. That pass writes only lines in `state/loop-log.md`
+and sends everything else to your live Marshal session by message. Details are in the header of each script.
+
+It needs: Claude Code 2.1.295 or later, `git`, `gh`, `tmux`, Python 3.10 or later, `flock` and `timeout` (GNU coreutils), and cron.
+
+Set it up in your workspace:
+
+1. `scripts/init-workspace.sh <folder> --with-sweep` (or `/marshal:init` and answer yes). It copies the files and prints
+   the crontab line. It never installs it. In a workspace made before the Decision Board it also replaces the old
+   shipped push guard with the current one (keeping `.bak` copies), so `config/marshal.json` is guarded.
+2. `cp config/marshal.example.json config/marshal.json` and fill it in. Your name, time zone and
+   projects must all be set, or no sweep runs. Its log lines and the headless run's clock use `timezone` (an IANA name
+   such as `Europe/Berlin`). Optional: `watch_repos`, a list of `"owner/name"` repos whose open PRs it always reads, on
+   top of the repos your live sessions are in. Commit the file.
+3. The workspace's remote must be called `github` and its branch `main` (install step 5 does this). With a remote called
+   `origin`: `git remote rename origin github`.
+4. Cron has no login. Make a long-lived token with `claude setup-token`, put
+   `CLAUDE_CODE_OAUTH_TOKEN=<token>` in a file outside the repo that only you can read (for example
+   `~/.config/marshal/cron-login.env`, `chmod 600`), and run the sweep after loading it (step 6).
+5. Install the line: `scripts/marshal/sweep-cron.sh install`. It adds
+   `13,28,43,58 * * * * <workspace>/scripts/marshal/sweep.sh # marshal-sweep <workspace>`
+   (another schedule: set `MARSHAL_SWEEP_SCHEDULE`, the minute field, for example `MARSHAL_SWEEP_SCHEDULE=0,30`).
+6. Add the login in front of the script with `crontab -e`, so the line reads
+   `13,28,43,58 * * * * . ~/.config/marshal/cron-login.env && export CLAUDE_CODE_OAUTH_TOKEN && <workspace>/scripts/marshal/sweep.sh # marshal-sweep <workspace>`.
+   A later `sweep-cron.sh install` keeps that prefix.
+7. Check it: `scripts/marshal/sweep-cron.sh status`, and the log in `~/.cache/claude/marshal-sweep.log`.
+
+Remove it: `scripts/marshal/sweep-cron.sh uninstall` (only this workspace's line; every other crontab line stays).
+
+**What the headless run may do.** The run never gets `--dangerously-skip-permissions` or any other bypass. Its
+permissions come from `scripts/marshal/sweep-settings.json`. It runs with `--setting-sources ""` and
+`--permission-mode default`, so user, project and local settings cannot add permissions by default. It also disables
+skills and external MCP configurations and exposes only Read, Glob, Grep, Edit, Bash, ListAgents and SendMessage.
+A deny-only `PreToolUse` hook (`sweep-guard.py`) checks every tool call against the boundaries below, including
+commands Claude normally treats as implicitly read-only. It never approves calls or bypasses permission prompts;
+errors and timeouts block the tool call. Administrator-managed policy still applies. By default it may:
+
+- read files in its own worktree (a checkout of your workspace under `~/.cache/claude/marshal-sweep/<repo-id>/wt`) and in
+  `~/.claude/projects` and `~/.claude/sessions` (session transcripts and records); never `~/.ssh`, `~/.aws`, `~/.gnupg`,
+  `~/.config/gh`, `~/.claude/.credentials.json` or `.env` files;
+- edit one file, `state/loop-log.md`, and publish it only through `scripts/marshal/commit-state.sh` (which commits
+  nothing else from the sweep's worktree and pushes to `github main`), plus `git pull --rebase github main`,
+  `git status`, `git log --oneline -20` and `git diff --stat`;
+- save and list undelivered messages with `scripts/marshal/pending-message.sh`;
+- read tmux (`tmux capture-pane -p` (pane IDs, optional `-e`, `-J`, `-S`, `-E`), `tmux ls`, `list-sessions`, `list-windows -a`, `list-panes -a`), never `send-keys` or `kill-*`;
+- read GitHub with `gh pr list|view|checks`, `gh issue list|view`, `gh run list|view`;
+- run `date` and `date -u`;
+- use `ListAgents` and `SendMessage` to reach your live Marshal session.
+
+Bash calls must be single literal commands, without redirection, expansion, background execution or command
+chaining. Use single-quoted arguments for message text containing shell characters. GitHub calls accept only
+data-selection flags (such as `--repo`, `--json`, `--limit`, `--state`, `--comments` and `--log`); browser flags,
+`--jq`/`-q` (which can read the login environment), templates and short-option clusters are refused.
+
+To widen it, edit both `scripts/marshal/sweep-settings.json` and the matching boundary in `sweep-guard.py` yourself.
+Setting `MARSHAL_SWEEP_SETTING_SOURCES=user,project,local` in the crontab line explicitly loads your ambient
+settings, including their permissions, plugins and hooks; those settings can disable the guard. The default
+isolated policy no longer applies after that opt-in.
+
+The sweep was built with a second job, restarting sessions that had compacted their context too often. The public
+sweep ships without it: those parts are commented out and marked `DISABLED-IN-PUBLIC: session restart`
+(`grep -rn DISABLED-IN-PUBLIC scripts`).
 
 ## Tests
 
@@ -262,6 +339,10 @@ python3 -I scripts/marshal/test_board_sync.py
 python3 -I scripts/marshal/test_remind.py
 python3 -I scripts/marshal/test_decision_board_page.py   # needs Chrome or Chromium
 sh scripts/test_suite_slot.sh
+python3 -I scripts/marshal/test_precheck.py
+python3 -I scripts/marshal/test_sweep.py
+python3 -I scripts/sessions/test_input_box.py
+python3 -I scripts/sessions/test_session_records.py
 ```
 
 No network and no real clock: the suites use fakes, local repositories and fixed times.

@@ -4,6 +4,11 @@
     from settings import load_settings
     settings = load_settings(root)   # root: the workspace folder
 
+From a shell script (the cron sweep), for the workspace at MARSHAL_ROOT or else the one holding this file:
+
+    scripts/marshal/settings.py get KEY   print one setting of the checked file (text as is, the rest as JSON)
+    scripts/marshal/settings.py cache     print the cron sweep's cache folder; reads no settings file
+
 The file names the owner, their time zone and their projects. config/marshal.example.json lists every
 key, with what it is for; /marshal:init copies it. Standard library only. A missing or wrong key stops
 with SettingsError, whose message names the key and the file.
@@ -14,19 +19,26 @@ Keys every feature may rely on:
   projects     list of {"code": "AT", "name": "Atlas"}, in the owner's priority order; codes are capital
                letters and digits, starting with a letter, and unique
 A feature that needs more keeps them under its own name (the Decision Board under "board") and checks
-them itself.
+them itself. The cron sweep's own key is optional:
+  watch_repos  GitHub repos ("owner/name") whose open PRs the sweep's precheck always reads, on top of
+               the repos of the live sessions; checked by watch_repos()
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 SETTINGS_PATH = Path("config") / "marshal.json"
 _CODE = re.compile(r"^[A-Z][A-Z0-9]*$")
+_REPO = re.compile(r"^[\w.-]+/[\w.-]+$")
 
 
 class SettingsError(Exception):
@@ -103,3 +115,53 @@ def check_settings(data: object, path: Path | str = SETTINGS_PATH) -> dict[str, 
 def project_codes(settings: dict[str, Any]) -> tuple[str, ...]:
     """The project codes, in the owner's priority order."""
     return tuple(p["code"] for p in settings["projects"])
+
+
+def watch_repos(settings: dict[str, Any]) -> list[str]:
+    """The cron sweep's optional watch_repos list, sorted; SettingsError when it is malformed."""
+    value = settings.get("watch_repos", [])
+    if not isinstance(value, list) or not all(
+        isinstance(repo, str) and _REPO.match(repo) for repo in value
+    ):
+        raise SettingsError(
+            f"{SETTINGS_PATH}: 'watch_repos' must be a list of \"owner/name\" strings"
+        )
+    return sorted(set(value))
+
+
+def sweep_cache(root: Path | str) -> str:
+    """The cron sweep's cache folder: one per repository, shared by its linked worktrees."""
+    override = os.environ.get("MARSHAL_SWEEP_CACHE")
+    if override:
+        return os.path.abspath(override)
+    common = subprocess.check_output(
+        ["git", "-C", str(root), "rev-parse", "--path-format=absolute"]
+        + ["--git-common-dir"],
+        text=True,
+    ).strip()
+    key = hashlib.sha256(os.fsencode(os.path.realpath(common))).hexdigest()
+    return os.path.expanduser(f"~/.cache/claude/marshal-sweep/{key}")
+
+
+def main(argv: list[str]) -> int:
+    if argv != ["cache"] and (len(argv) != 2 or argv[0] != "get"):
+        print("usage: settings.py get KEY | cache", file=sys.stderr)
+        return 2
+    root = os.environ.get("MARSHAL_ROOT") or Path(__file__).resolve().parents[2]
+    if argv == ["cache"]:
+        print(sweep_cache(root))
+        return 0
+    try:
+        settings = load_settings(root)
+        if argv[1] not in settings:
+            raise SettingsError(f"{settings_file(root)}: missing key {argv[1]!r}")
+    except SettingsError as exc:
+        print(f"settings: {exc}", file=sys.stderr)
+        return 1
+    value = settings[argv[1]]
+    print(value if isinstance(value, str) else json.dumps(value))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -14,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from settings import SettingsError, load_settings, project_codes
+from settings import SettingsError, load_settings, project_codes, watch_repos
 
 EXAMPLE = Path(__file__).resolve().parents[2] / "config" / "marshal.example.json"
 GOOD: dict[str, Any] = {
@@ -55,6 +56,7 @@ class SettingsTests(unittest.TestCase):
         got = load_settings(self.root)
         self.assertEqual(project_codes(got)[-1], "MSL")
         self.assertEqual(got["board"]["marshal_session"], "[MSL] OPS: Marshal")
+        self.assertEqual(watch_repos(got), [])
 
     def test_a_missing_file_says_where_and_what_to_copy(self) -> None:
         with self.assertRaises(SettingsError) as caught:
@@ -99,6 +101,55 @@ class SettingsTests(unittest.TestCase):
         ):
             with self.subTest(says=says):
                 self.assertIn(says, self.refused(data))
+
+    def test_watch_repos_must_be_owner_name_strings(self) -> None:
+        self.assertEqual(watch_repos(GOOD), [])
+        self.assertEqual(
+            watch_repos({"watch_repos": ["b/x", "a/y", "b/x"]}), ["a/y", "b/x"]
+        )
+        for bad in ("a/b", ["a"], ["a/b/c"], [3], ["a b/c"], None):
+            with self.subTest(value=bad), self.assertRaisesRegex(
+                SettingsError, "'watch_repos'"
+            ):
+                watch_repos({"watch_repos": bad})
+
+    def cli(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "settings.py")
+        return subprocess.run(
+            [sys.executable, "-I", script, *args],
+            env={**os.environ, "MARSHAL_ROOT": str(self.root), **env},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_the_command_line_prints_one_checked_setting(self) -> None:
+        self.write(GOOD)
+        r = self.cli("get", "timezone")
+        self.assertEqual((r.returncode, r.stdout), (0, "Europe/Berlin\n"))
+        r = self.cli("get", "projects")
+        self.assertEqual(json.loads(r.stdout), GOOD["projects"])
+        r = self.cli("get", "nope")
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        self.assertIn("missing key 'nope'", r.stderr)
+        self.write({k: v for k, v in GOOD.items() if k != "owner_name"})
+        r = self.cli("get", "timezone")  # the whole file is checked, not only this key
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        self.assertIn("missing key 'owner_name'", r.stderr)
+        self.assertEqual(self.cli("get").returncode, 2)
+
+    def test_the_sweep_cache_needs_no_settings_and_is_one_per_repository(self) -> None:
+        r = self.cli("cache", MARSHAL_SWEEP_CACHE="/x/cache")
+        self.assertEqual((r.returncode, r.stdout), (0, "/x/cache\n"))
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        (self.root / "sub").mkdir()
+        env = {"MARSHAL_SWEEP_CACHE": "", "HOME": "/home/alex"}
+        r = self.cli("cache", **env)
+        self.assertRegex(
+            r.stdout, r"^/home/alex/\.cache/claude/marshal-sweep/[0-9a-f]{64}\n$"
+        )
+        r2 = self.cli("cache", **{**env, "MARSHAL_ROOT": str(self.root / "sub")})
+        self.assertEqual(r2.stdout, r.stdout)
 
 
 if __name__ == "__main__":

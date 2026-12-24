@@ -10,6 +10,8 @@
   {"code": "MSL", "name": "Marshal"}
  ],
  "_projects": "Your projects in priority order (the board's Today and its project list follow it). The code is the [CODE] of session names and the first part of a question ID: capital letters and digits, starting with a letter.",
+ "watch_repos": [],
+ "_watch_repos": "Only for the optional cron sweep (init-workspace.sh --with-sweep). GitHub repos as \"owner/name\" whose open PRs it always reads, on top of the repos your live sessions are in.",
  "board": {
   "artifact": "",
   "_artifact": "The Decision Board's link (https://claude.ai/artifact/...) or id, once it is published. Empty before the first publish.",

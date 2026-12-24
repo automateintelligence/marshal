@@ -346,6 +346,190 @@ cp "$cost_up/scripts/git-hooks/pre-push" "$work/custom-guard"
 sh "$init" "$cost_up" --with-cost-board > "$work/out" 2>&1; rc=$?
 check "Cost Board upgrade refuses a custom guard source without overwriting it" '[ "$rc" -eq 3 ] && cmp -s "$work/custom-guard" "$cost_up/scripts/git-hooks/pre-push"'
 
+# 5e. The cron sweep: copied only with --with-sweep, and its crontab line is printed, never installed.
+for f in scripts/marshal scripts/sessions .gitattributes config; do
+    check "without --with-sweep: not copied: $f" '[ ! -e "$ws/$f" ]'
+done
+mkdir -p "$work/bin"
+printf '#!/bin/sh\necho "$@" >> "%s/crontab-calls"\n' "$work" > "$work/bin/crontab"
+chmod +x "$work/bin/crontab"
+PATH="$work/bin:$PATH" sh "$init" "$work/ws-sweep" --with-sweep > "$work/out" 2>&1; rc=$?
+wss="$work/ws-sweep"
+check "--with-sweep exits 0" '[ "$rc" -eq 0 ]'
+for f in scripts/marshal/precheck.py scripts/marshal/sweep.sh scripts/marshal/sweep-cron.sh scripts/marshal/sweep-prompt.md scripts/marshal/sweep-guard.py \
+         scripts/marshal/sweep-settings.json scripts/marshal/commit-state.sh scripts/marshal/pending-message.sh \
+         scripts/marshal/settings.py scripts/marshal/test_precheck.py scripts/marshal/test_sweep.py scripts/marshal/test_settings.py \
+         scripts/sessions/input_box.py scripts/sessions/session_records.py scripts/sessions/test_input_box.py \
+         scripts/sessions/test_session_records.py scripts/sessions/fixtures/input-box-typed.txt \
+         .gitattributes config/marshal.example.json; do
+    check "--with-sweep copied $f" '[ -f "$wss/$f" ]'
+done
+for f in scripts/marshal/sweep.sh scripts/marshal/sweep-cron.sh scripts/marshal/precheck.py scripts/marshal/commit-state.sh scripts/marshal/pending-message.sh; do
+    check "--with-sweep keeps $f executable" '[ -x "$wss/$f" ]'
+done
+check "--with-sweep does not create config/marshal.json (the owner fills it in)" '[ ! -e "$wss/config/marshal.json" ]'
+check "--with-sweep never runs crontab" '[ ! -e "$work/crontab-calls" ]'
+check "--with-sweep prints the crontab line for this workspace" 'grep -qF "13,28,43,58 * * * * $wss/scripts/marshal/sweep.sh # marshal-sweep $wss" "$work/out"'
+check "--with-sweep says how to install and remove it" 'grep -q "sweep-cron.sh install" "$work/out" && grep -q "sweep-cron.sh uninstall" "$work/out"'
+check "--with-sweep copies no compiled Python" '[ -z "$(find "$wss" -name "*.pyc" -o -name __pycache__)" ]'
+check "--with-sweep does not copy the recorder or the bus" '[ ! -e "$wss/scripts/usage" ] && [ ! -e "$wss/scripts/bus" ]'
+check "the copied input-box and settings tests pass in the new workspace" \
+    'python3 -I "$wss/scripts/sessions/test_input_box.py" > "$work/t.out" 2>&1 && python3 -I "$wss/scripts/marshal/test_settings.py" >> "$work/t.out" 2>&1'
+sh "$init" "$work/ws-plain" > "$work/plain-out" 2>&1
+check "without --with-sweep the crontab line is not printed" '! grep -q "marshal-sweep" "$work/plain-out"'
+sh "$init" "$work/ws-bus" --with-sweep > "$work/out" 2>&1
+check "adding --with-sweep later keeps the earlier pieces" '[ -f "$work/ws-bus/scripts/bus/bus.py" ] && [ -f "$work/ws-bus/scripts/marshal/sweep.sh" ]'
+check "adding --with-sweep to a workspace that has the bus copies no board" '[ ! -e "$work/ws-bus/docs/decision-board.html" ] && [ ! -e "$work/ws-bus/scripts/usage/cost_board.py" ]'
+check "alone, the sweep is step 3 and says to copy the example settings" 'sh "$init" "$work/ws-sweep" --with-sweep > "$work/out" 2>&1 && grep -q "^  3. Cron sweep: .*copy config/marshal.example.json to config/marshal.json" "$work/out"'
+all="$work/ws-all"
+sh "$init" "$all" --with-usage --with-bus --with-test-slots --with-board --with-cost-board --with-sweep > "$work/out" 2>&1; rc=$?
+check "every flag together exits 0" '[ "$rc" -eq 0 ]'
+check "every flag together: settings, board, test slots and sweep are steps 3 to 6, each once" '[ "$(grep -oE "^  [0-9]+\. (Settings|Decision Board|Test slots|Cron sweep):" "$work/out" | tr -d "\n")" = "  3. Settings:  4. Decision Board:  5. Test slots:  6. Cron sweep:" ]'
+check "every flag together: the sweep step points at the settings step" 'grep -q "^  6. Cron sweep: .*fill in config/marshal.json (step 3)" "$work/out"'
+check "every flag together copies every piece" '[ -f "$all/scripts/usage/usage-courier.sh" ] && [ -f "$all/scripts/usage/cost_board.py" ] && [ -f "$all/scripts/bus/bus.py" ] && [ -f "$all/scripts/marshal/suite-slot.sh" ] && [ -f "$all/scripts/marshal/board_sync.py" ] && [ -f "$all/scripts/marshal/sweep.sh" ]'
+check "the copied sweep reads the time zone from the settings the Cost Board step made" '[ "$(MARSHAL_ROOT="$all" python3 -I "$all/scripts/marshal/settings.py" get timezone)" = "Europe/Berlin" ]'
+sh "$init" "$work/ws-board-sweep" --with-board --with-sweep > "$work/out" 2>&1; rc=$?
+check "board and sweep: the board step fills in the settings, the sweep step points at it" '[ "$rc" -eq 0 ] && grep -q "^  3. Decision Board: copy config/marshal.example.json" "$work/out" && grep -q "^  4. Cron sweep: .*(step 3)" "$work/out"'
+
+# 5f. Adding the sweep to a pre-board workspace upgrades the guard too: its settings are config/marshal.json.
+sweep_up="$work/sweep-upgrade"
+sh "$init" "$sweep_up" > "$work/out" 2>&1
+cp "$work/legacy-pre-push" "$sweep_up/scripts/git-hooks/pre-push"
+cp "$work/legacy-pre-push" "$sweep_up/.git/hooks/pre-push"
+( cd "$sweep_up" && git add state scripts/git-hooks && git commit -q -m "pre-board workspace" )
+sweep_up_base=$(git -C "$sweep_up" rev-parse HEAD)
+sh "$init" "$sweep_up" --with-sweep > "$work/out" 2>&1; rc=$?
+check "sweep upgrade succeeds for the shipped pre-board guard" '[ "$rc" -eq 0 ]'
+check "sweep upgrade updates the guard source and installed hook, saving the old ones" 'cmp -s "$sweep_up/scripts/git-hooks/pre-push" "$root/scripts/git-hooks/pre-push" && cmp -s "$sweep_up/.git/hooks/pre-push" "$root/scripts/git-hooks/pre-push" && cmp -s "$work/legacy-pre-push" "$sweep_up/scripts/git-hooks/pre-push.bak" && cmp -s "$work/legacy-pre-push" "$sweep_up/.git/hooks/pre-push.bak"'
+cp "$sweep_up/config/marshal.example.json" "$sweep_up/config/marshal.json"
+( cd "$sweep_up" && git add config/marshal.json && git commit -q -m "sweep settings" )
+sweep_up_head=$(git -C "$sweep_up" rev-parse HEAD)
+( cd "$sweep_up" && printf 'refs/heads/main %s refs/heads/main %s\n' "$sweep_up_head" "$sweep_up_base" | MARSHAL_GH="$work/public-gh" sh .git/hooks/pre-push origin https://github.com/example/public-workspace.git ) > "$work/out" 2>&1; rc=$?
+check "after the sweep upgrade a public push of config/marshal.json is refused" '[ "$rc" -eq 1 ] && grep -q "config/marshal.json" "$work/out"'
+printf '\n# owner customization\n' >> "$sweep_up/scripts/git-hooks/pre-push"
+cp "$sweep_up/scripts/git-hooks/pre-push" "$work/custom-guard"
+sh "$init" "$sweep_up" --with-sweep > "$work/out" 2>&1; rc=$?
+check "sweep upgrade refuses a custom guard source without overwriting it" '[ "$rc" -eq 3 ] && cmp -s "$work/custom-guard" "$sweep_up/scripts/git-hooks/pre-push"'
+
+# 5g. A board workspace made before the sweep holds a settings.py without the sweep's commands.
+# Pinned shipped pre-sweep version (blob 07bd5bab486b09b7b60b592a6016486e7dd3e878), like the guard above.
+old_settings="$work/presweep-settings.py"
+cat > "$old_settings" <<'PRESWEEP_SETTINGS'
+#!/usr/bin/env python3
+"""Workspace settings: config/marshal.json in the Marshal workspace, read the same way by every script.
+
+    from settings import load_settings
+    settings = load_settings(root)   # root: the workspace folder
+
+The file names the owner, their time zone and their projects. config/marshal.example.json lists every
+key, with what it is for; /marshal:init copies it. Standard library only. A missing or wrong key stops
+with SettingsError, whose message names the key and the file.
+
+Keys every feature may rely on:
+  owner_name   how Marshal and its pages address the owner (text)
+  timezone     the owner's IANA time zone, such as "Europe/Berlin": dates, "today" and times shown to them
+  projects     list of {"code": "AT", "name": "Atlas"}, in the owner's priority order; codes are capital
+               letters and digits, starting with a letter, and unique
+A feature that needs more keeps them under its own name (the Decision Board under "board") and checks
+them itself.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+SETTINGS_PATH = Path("config") / "marshal.json"
+_CODE = re.compile(r"^[A-Z][A-Z0-9]*$")
+
+
+class SettingsError(Exception):
+    """The settings file is missing, unreadable, or a key is missing or wrong."""
+
+
+def settings_file(root: Path | str) -> Path:
+    return Path(root) / SETTINGS_PATH
+
+
+def load_settings(root: Path | str) -> dict[str, Any]:
+    """config/marshal.json of the workspace at root, checked. Raises SettingsError."""
+    path = settings_file(root)
+    return check_settings(read_file(path), path)
+
+
+def read_file(path: Path) -> object:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise SettingsError(
+            f"no settings file {path} ({exc.strerror or exc}); copy config/marshal.example.json "
+            "there and fill it in"
+        ) from exc
+    try:
+        return json.loads(text)
+    except ValueError as exc:
+        raise SettingsError(f"{path} is not valid JSON: {exc}") from exc
+
+
+def check_settings(data: object, path: Path | str = SETTINGS_PATH) -> dict[str, Any]:
+    """The settings, checked: the first problem found raises SettingsError naming the key."""
+    if not isinstance(data, dict):
+        raise SettingsError(f"{path} must hold one JSON object")
+
+    def need(key: str) -> Any:
+        if key not in data:
+            raise SettingsError(f"{path}: missing key {key!r}")
+        return data[key]
+
+    owner = need("owner_name")
+    if not isinstance(owner, str) or not owner.strip():
+        raise SettingsError(f"{path}: 'owner_name' must be non-empty text")
+    zone = need("timezone")
+    if not isinstance(zone, str) or not zone.strip():
+        raise SettingsError(f"{path}: 'timezone' must be an IANA time zone name")
+    try:
+        ZoneInfo(zone)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise SettingsError(
+            f"{path}: 'timezone' {zone!r} is not a known IANA time zone"
+        ) from exc
+    projects = need("projects")
+    if not isinstance(projects, list) or not projects:
+        raise SettingsError(f"{path}: 'projects' must be a non-empty list")
+    seen: set[str] = set()
+    for i, project in enumerate(projects):
+        where = f"{path}: 'projects' entry {i}"
+        if not isinstance(project, dict):
+            raise SettingsError(f"{where} must be an object with 'code' and 'name'")
+        code, name = project.get("code"), project.get("name")
+        if not isinstance(code, str) or not _CODE.match(code):
+            raise SettingsError(
+                f"{where}: 'code' must be capital letters and digits, starting with a letter"
+            )
+        if not isinstance(name, str) or not name.strip():
+            raise SettingsError(f"{where}: 'name' must be non-empty text")
+        if code in seen:
+            raise SettingsError(f"{where}: code {code!r} appears twice")
+        seen.add(code)
+    return data
+
+
+def project_codes(settings: dict[str, Any]) -> tuple[str, ...]:
+    """The project codes, in the owner's priority order."""
+    return tuple(p["code"] for p in settings["projects"])
+PRESWEEP_SETTINGS
+check "the pinned pre-sweep settings.py is the shipped one" '[ "$(git hash-object --no-filters "$old_settings")" = 07bd5bab486b09b7b60b592a6016486e7dd3e878 ]'
+cp "$old_settings" "$wb/scripts/marshal/settings.py"
+sh "$init" "$wb" --with-sweep > "$work/out" 2>&1; rc=$?
+check "adding the sweep updates the shipped pre-sweep settings.py and keeps a copy" '[ "$rc" -eq 0 ] && cmp -s "$root/scripts/marshal/settings.py" "$wb/scripts/marshal/settings.py" && cmp -s "$old_settings" "$wb/scripts/marshal/settings.py.bak"'
+printf '\n# owner customization\n' >> "$wb/scripts/marshal/settings.py"
+cp "$wb/scripts/marshal/settings.py" "$work/custom-settings"
+sh "$init" "$wb" --with-sweep > "$work/out" 2>&1; rc=$?
+check "a customized settings.py is kept, with a note" '[ "$rc" -eq 0 ] && cmp -s "$work/custom-settings" "$wb/scripts/marshal/settings.py" && grep -q "^NOTE   scripts/marshal/settings.py differs" "$work/out"'
+
 # 6. Refusals.
 sh "$init" "$root/inside-the-plugin" > "$work/out" 2>&1; rc=$?
 check "a folder inside the plugin is refused (exit 2)" '[ "$rc" -eq 2 ]'
