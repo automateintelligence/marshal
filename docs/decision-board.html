@@ -1,0 +1,772 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Decision Board</title>
+<meta name="claude:search" content="A board of open questions, like an inbox of decisions. Each card gives the options and what they lead to; the owner answers on the card or in one line by number, then reviews and locks answers.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+/* Layout: one reading column: numbers, search, project filter, batch box, then Today, sessions, review.
+   Every status is words in a fixed place; colour only repeats them, for owners who cannot tell colours apart. */
+:root {
+  --bg: #f5f6f4; --panel: #ffffff; --fg: #1c2126; --muted: #5d6670; --line: #dde1e3;
+  --accent: #1f6f8b; --accent-soft: #e3eff3; --warn: #a35a00; --warn-soft: #fbefdc;
+  --ok: #2f7a3e; --ok-soft: #e3f1e5;
+  --display: "Space Grotesk", "IBM Plex Sans", system-ui, sans-serif;
+  --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #14181c; --panel: #1c2228; --fg: #e6e9ec; --muted: #9aa4ad; --line: #2e363e;
+  --accent: #6cb8d4; --accent-soft: #1d3540; --warn: #f0b062; --warn-soft: #3a2c18;
+  --ok: #7cc58a; --ok-soft: #1d3322; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #14181c; --panel: #1c2228; --fg: #e6e9ec; --muted: #9aa4ad; --line: #2e363e;
+  --accent: #6cb8d4; --accent-soft: #1d3540; --warn: #f0b062; --warn-soft: #3a2c18;
+  --ok: #7cc58a; --ok-soft: #1d3322; color-scheme: dark }
+[hidden] { display: none !important; }
+:root { box-sizing: border-box; padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); color-scheme: light; }
+html { scroll-padding-top: env(safe-area-inset-top, 0px); }
+body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 15px; line-height: 1.5; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--bg); }
+.wrap { max-width: 760px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 20px 48px; }
+header h1 { font-family: var(--display); font-weight: 600; font-size: 1.6rem; margin: 0; text-wrap: balance; }
+.tabs { display: flex; gap: 8px; margin-top: 10px; }
+.nums { margin: 10px 0 0; font-weight: 500; font-variant-numeric: tabular-nums; }
+.nums.small { margin-top: 4px; font-weight: 400; font-size: 0.85rem; color: var(--muted); }
+.box { width: 100%; box-sizing: border-box; min-height: 44px; font: inherit; color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+.box-label { font-size: 0.9rem; font-weight: 500; margin-bottom: -4px; }
+#search { margin-top: 14px; }
+.batch { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--bg); padding-block: 8px; display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--line); }
+#batch-out { max-height: 40vh; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; font-size: 0.9rem; }
+.flag { font-weight: 600; border-left: 4px solid var(--warn); padding-left: 8px; }
+.num { font: 600 1rem var(--mono); min-width: 1.6em; text-align: center; border: 1px solid var(--fg); border-radius: 4px; color: var(--fg); }
+.help p { max-width: 65ch; margin: 6px 0 0; }
+.status { margin-top: 8px; font-size: 0.85rem; color: var(--muted); }
+.bar { padding-block: 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; border-bottom: 1px solid var(--line); }
+.chip { font: 500 0.85rem var(--body); border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 999px; padding: 4px 12px; cursor: pointer; font-variant-numeric: tabular-nums; }
+.chip[aria-pressed="true"], .chip[aria-selected="true"] { text-decoration: underline; background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.chip:focus-visible, button:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.toggle { font-size: 0.85rem; color: var(--muted); display: flex; gap: 6px; align-items: center; }
+.list { display: flex; flex-direction: column; gap: 14px; margin-top: 16px; }
+.group-h { font-family: var(--display); font-size: 1.05rem; font-weight: 600; margin: 18px 0 0; letter-spacing: 0.01em; }
+.sub-h { font-family: var(--mono); font-size: 0.82rem; font-weight: 500; color: var(--muted); margin: 6px 0 -4px; }
+.project-h { margin: 8px 0 0; font-size: 0.95rem; font-weight: 600; }
+.grp { display: block; }
+.grp > summary.sub-h { margin: 6px 0 0; cursor: pointer; padding: 4px 0; list-style-position: outside; display: list-item; }
+.grp:not([open]) > summary.sub-h { margin-bottom: -6px; }
+.sub-h .cnt { color: var(--fg); }
+.grp > summary.sub-h > .group-h { display: inline; color: var(--fg); }
+.list > .grp:first-child > summary.sub-h { margin-top: 18px; }
+.grp > .card, .grp > .row { margin-top: 12px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.card.blocker { border-left: 4px solid var(--warn); }
+.meta { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; font-size: 0.8rem; color: var(--muted); }
+.qid { font-family: var(--mono); font-size: 0.8rem; color: var(--accent); }
+.pill { font-size: 0.72rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; border-radius: 4px; padding: 1px 6px; }
+.pill.block { background: var(--warn-soft); color: var(--warn); }
+.pill.done { background: var(--ok-soft); color: var(--ok); }
+.pill.plain { border: 1px solid var(--line); color: var(--fg); }
+.pill.wait { background: var(--accent-soft); color: var(--accent); }
+.card h3 { margin: 0; font-size: 1.05rem; font-weight: 600; text-wrap: balance; }
+.why { margin: 0; color: var(--fg); max-width: 65ch; }
+.blocks { margin: 0; font-size: 0.85rem; color: var(--muted); }
+.opts { display: flex; flex-direction: column; gap: 8px; }
+.opt { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; align-items: start; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; cursor: pointer; }
+.opt input { margin-top: 4px; accent-color: var(--accent); }
+.opt .lbl { font-weight: 500; }
+.opt .lbl .key { font-family: var(--mono); color: var(--accent); margin-right: 6px; }
+.opt .rec { font-size: 0.72rem; font-weight: 600; color: var(--ok); margin-left: 6px; text-transform: uppercase; letter-spacing: 0.04em; }
+.opt .eff { grid-column: 2; font-size: 0.88rem; color: var(--muted); }
+.opt.sel { border-color: var(--accent); background: var(--accent-soft); }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+textarea { width: 100%; box-sizing: border-box; min-height: 44px; font: inherit; font-size: 0.9rem; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; resize: vertical; }
+.save { font: 600 0.9rem var(--body); background: var(--accent); color: var(--bg); border: 0; border-radius: 8px; padding: 8px 16px; cursor: pointer; }
+.save:disabled { opacity: 0.5; cursor: default; }
+.msg { font-size: 0.85rem; color: var(--muted); }
+.answer { font-size: 0.9rem; background: var(--ok-soft); color: var(--fg); border-radius: 8px; padding: 8px 12px; }
+.link { font-size: 0.85rem; color: var(--muted); word-break: break-word; }
+.empty { color: var(--muted); padding: 24px 0; }
+@media (prefers-reduced-motion: no-preference) { .opt { transition: background 0.15s, border-color 0.15s; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Decision Board</h1>
+    <div class="tabs" role="tablist">
+      <button type="button" class="chip" role="tab" id="tab-questions" aria-controls="view-questions">Questions</button>
+      <button type="button" class="chip" role="tab" id="tab-help" aria-controls="view-help">How it works</button>
+    </div>
+    <div class="status" id="status" role="status">Loading questions…</div>
+  </header>
+
+  <main id="view-questions">
+    <p class="nums" id="summary" role="group" aria-label="Summary"></p>
+    <p class="nums small" id="flow" role="group" aria-label="Flow"></p>
+    <input class="box" id="search" type="search" aria-label="Search by ID, word or session name" placeholder="Search: ID, word or session name" autocomplete="off">
+    <div class="bar" id="bar" role="toolbar" aria-label="Filter by project"></div>
+    <section class="batch" id="batch" aria-label="Batch answers">
+      <label class="box-label" for="batch-box">Answer the numbered cards below: type each number with its option</label>
+      <input class="box" id="batch-box" type="text" placeholder="1a 2y 3n" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <div id="batch-out"></div>
+    </section>
+    <div class="msg" id="msg" role="status"></div>
+    <div class="list" id="list"></div>
+  </main>
+
+  <main id="view-help" class="help" hidden>
+    <h2 class="group-h">The card</h2>
+    <p>Each card is one decision. It says who asks, why, what it blocks, and what each option leads to. The option the session suggests is marked "recommended". Tap an option, or write your own answer in the note, then save.</p>
+    <p>The first line of every card is in the same order: the number for batch answers, the ID, the status, who decided, and whether it is locked. Every status is written in words.</p>
+    <h2 class="group-h">Today</h2>
+    <p>At most 20 open questions: first those that block work, then by project (<span id="help-order">in the order of your settings</span>, then the rest), then the oldest. All other open questions are under "By session".</p>
+    <h2 class="group-h">Batch answers</h2>
+    <p>Type the number and the option, such as <span class="qid">1a 2y 3n</span>. The page shows what each one means before you save. Anything it cannot match is marked and stays in the box. Numbers do not move while you type.</p>
+    <h2 class="group-h">After you save</h2>
+    <p>Marshal sends the answer to the session on its next pass, or at once if you type "relay" in its chat. Sending never waits for a lock.</p>
+    <h2 class="group-h">Reviewing: lock or archive</h2>
+    <!-- DISABLED-IN-PUBLIC: rules feature: the paragraph read "<b>Lock</b>: it is final, and may feed a rule about how the work is done. <b>Archive</b>: you have seen it and it is not rule material." -->
+    <p>Every answer under "To review" ends in one of two ways. <b>Lock</b>: it is final. <b>Archive</b>: you have seen it and it needs nothing more. It leaves the list. "Show archived" brings it back into view, and "Back to review" undoes it.</p>
+    <p>Nothing locks by itself. An answer is final only when you lock it. Until then you can change it, including the calls Marshal made for you. After that, changing it takes a new question.</p>
+    <p>Locking one of Marshal's calls accepts it, but it stays Marshal's call. To make it your own decision, change the answer, add your reason, and lock that.</p>
+    <!-- DISABLED-IN-PUBLIC: rules feature
+    <p>Only answers you locked can feed a project's rules, and only when you gave a reason. Most will not become a rule.</p>
+    <h2 class="group-h">Proposed rules</h2>
+    <p>Marshal may propose a rule from an answer you locked, with your reason in your own words. It becomes a rule only when you tap <b>Adopt</b>. <b>Reject</b> drops it, and that answer is not proposed again. You can change your mind until the next sync has taken it in.</p>
+    <h2 class="group-h">Rules on a card</h2>
+    <p>A card may name a rule and the answer that rule predicts. It is shown for comparison. A rule never answers for you.</p>
+    -->
+  </main>
+</div>
+
+<script>
+(function () {
+  // From board.json beside this page, which board_sync.py builds from the workspace settings
+  // (config/marshal.json): the projects in priority order, the owner's time zone, and the session lines
+  // that always sort last within their project.
+  let PROJECTS = {}, ORDER = [], LAST_LINES = [], TIMEZONE = "UTC";
+  const TODAY_MAX = 20, FLOW_DAYS = 7, DAY = 86400000;
+  const OWN_ANSWER = "own answer"; // as board_sync.py writes it
+  // answers: the latest record of each question. locks: every record of each question.
+  let questions = [], answers = {}, locks = {}, db = null;
+  // Settings and questions come from board.json and questions.json beside this page; a new one arrives
+  // as a new version, which reloads the page. Answers and locks come live from the store, at first
+  // perhaps as a copy saved on this device. Counts and saving wait until all four are the server's.
+  const PARTS = ["settings", "questions", "answers", "locks"], got = {}, fresh = {};
+  const allGot = () => PARTS.every((c) => got[c]), ready = () => PARTS.every((c) => fresh[c]);
+  const canSave = () => !!db && ready();
+  let filter = "ALL", search = "", showQuiet = false, showArchived = false, showClosed = false;
+  const editing = new Set(), openGroups = new Set();
+  // DISABLED-IN-PUBLIC: rules feature: const again = new Set(); (rule cards offered "Decide again")
+  let confirmAll = null; // { key, state, items } while "Lock all" or "Archive all" waits for the second tap
+  let numbers = new Map(), batchBusy = false, batchError = "";
+  // saving: a write is on its way. held: waiting its turn in a batch. Both close the card.
+  const saving = new Set(), held = new Set(), isBusy = (id) => saving.has(id) || held.has(id), saveErrors = new Map(), lastSaved = {};
+
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const button = (cls, text, fn) => { const b = el("button", cls, text); b.type = "button"; b.addEventListener("click", fn); return b; };
+  const count = (n, one, many) => n + " " + (n === 1 ? one : many || one + "s");
+  function stored(key, fallback) { try { return JSON.parse(localStorage.getItem(key)) || fallback; } catch (e) { return fallback; } }
+  function store(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) {} }
+  const DRAFT_KEY = "decision-board-drafts-v1", COLLAPSE_KEY = "decision-board-collapsed-v1", BATCH_KEY = "decision-board-batch-v1";
+  const TODAY_KEY = "decision-board-today-closed-v1";
+  const drafts = stored(DRAFT_KEY, {}), collapsed = new Set(stored(COLLAPSE_KEY, []));
+  let todayClosed = stored(TODAY_KEY, false) === true;
+  const keepDrafts = () => store(DRAFT_KEY, drafts);
+  // The first version of this page also kept copies of saved answers here, marked untouched.
+  Object.keys(drafts).forEach((id) => { if (!drafts[id] || drafts[id].touched === false) delete drafts[id]; });
+
+  // --- what a question is right now: the file's copy plus what the owner saved since the last sync ---
+
+  const projectOf = (q) => q.project || q.id.split("-")[0];
+  const projectRank = (p) => { const i = ORDER.indexOf(p); return i < 0 ? ORDER.length : i; };
+  const lineOf = (q) => q.id.replace(/-Q?\d+$/, "");
+  const numOf = (q) => { const m = q.id.match(/(\d+)$/); return m ? Number(m[1]) : 0; };
+  const isClosed = (q) => q.status === "done" || q.status === "withdrawn";
+  // The time of the file's answer; old files have only the time it was sent.
+  const baseTime = (q) => (q.answeredAt || q.relayedAt ? Date.parse(q.answeredAt || q.relayedAt) : null);
+
+  // The owner saved an answer the sync has not taken yet. The same test as _replaces() in board_sync.py.
+  function isPending(q) {
+    const a = answers[q.id];
+    if (!a || q.lockedAt || isClosed(q)) return false;
+    if (typeof a.choice !== "string" || typeof a.note !== "string" || isNaN(Date.parse(a.at)) || !(a.choice || a.note.trim())) return false;
+    const at = Date.parse(a.at), base = baseTime(q);
+    return q.status === "open" || q.answerSource === "marshal" || base === null || at > base ||
+      (at === base && q.answerSource === "board" && typeof q.answerKey === "string" && recordName.get(a) > q.answerKey);
+  }
+  const isWaiting = (q) => q.status === "open" && !isPending(q);
+  function current(q) {
+    if (isPending(q)) {
+      const a = answers[q.id], name = recordName.get(a);
+      return { answer: a.choice || OWN_ANSWER, note: a.note || "", answeredAt: a.at, source: "board", answerKey: name && name.includes("~") ? name : undefined };
+    }
+    return { answer: q.answer || "", note: q.answerNote || "", answeredAt: q.answeredAt || "", source: q.answerSource || "", answerKey: q.answerKey };
+  }
+  // Answers from before the sync carry no source; only their text may say that Marshal gave them.
+  function isMarshals(q) { const c = current(q); return c.source === "marshal" || (!c.source && /marshal's call|answered by marshal/i.test(c.answer + " " + c.note)); }
+  function isLocked(q) {
+    if (q.lockedAt) return true;
+    return reviews(q).some((l) => !l.state);
+  }
+  // The owner's reviews of the answer as it is now, in the order they were tapped. One without a state is a lock,
+  // which is final; "archived" and "open" (back to review) undo each other. Of two of the same moment the
+  // greater name comes last, as _review_key() in board_sync.py.
+  const recordName = new WeakMap();
+  function reviews(q) {
+    const c = current(q);
+    return isWaiting(q) ? [] : (locks[q.id] || []).filter((l) => l.answer === c.answer && l.answeredAt === c.answeredAt &&
+      (l.answerKey === undefined || l.answerKey === c.answerKey))
+      .sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || (recordName.get(a) > recordName.get(b) ? 1 : -1));
+  }
+  function isArchived(q) {
+    if (isLocked(q) || isWaiting(q)) return false;
+    const last = reviews(q).filter((l) => l.state === "archived" || l.state === "open").pop();
+    return last ? last.state === "archived" : !!q.review && q.review.state === "archived" && !isPending(q);
+  }
+  /* DISABLED-IN-PUBLIC: rules feature
+  // The yes or no to the rule proposed from this answer, in the wording proposed now. The card stays, and
+  // the owner can change their mind, until the sync has taken it and the proposal is gone.
+  function ruleDecision(q) {
+    return reviews(q).filter((l) => (l.state === "adopted" || l.state === "rejected") && l.rule === q.proposal).pop() || { state: "", taken: false };
+  }
+  */
+  function isUnsent(q) {
+    if (isPending(q)) return true;
+    if (q.status !== "answered" || q.answerSource === "session" || !q.answeredAt) return false;
+    return !q.relayedAt || Date.parse(q.relayedAt) < Date.parse(q.answeredAt);
+  }
+  const toReview = (q) => !isWaiting(q) && q.status !== "withdrawn" && current(q).answer !== "" && !isLocked(q) && !isArchived(q);
+
+  const byId = (a, b) => projectRank(projectOf(a)) - projectRank(projectOf(b)) || projectOf(a).localeCompare(projectOf(b)) ||
+    LAST_LINES.includes(lineOf(a)) - LAST_LINES.includes(lineOf(b)) || lineOf(a).localeCompare(lineOf(b)) || numOf(a) - numOf(b);
+  function todayList() {
+    return questions.filter(isWaiting).sort((a, b) => (b.blocker === true) - (a.blocker === true) ||
+      projectRank(projectOf(a)) - projectRank(projectOf(b)) || a.asked.localeCompare(b.asked) || byId(a, b)).slice(0, TODAY_MAX);
+  }
+  function matches(q) {
+    if (filter !== "ALL" && projectOf(q) !== filter) return false;
+    const terms = search.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!terms.length) return true;
+    const c = current(q);
+    // DISABLED-IN-PUBLIC: rules feature: the list also held q.proposal || "", the rule proposed from the answer.
+    const text = [q.id, q.session, PROJECTS[projectOf(q)], q.title, q.why, q.blocks, c.answer, c.note]
+      .concat((q.options || []).flatMap((o) => [o.text, o.effect])).join("\n").toLowerCase();
+    return terms.every((t) => text.includes(t));
+  }
+
+  // --- numbers at the top ---
+
+  // A day in the owner's time zone (board.json), as YYYY-MM-DD.
+  const ownerDay = (ms) => new Intl.DateTimeFormat("en-CA", { timeZone: TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(ms);
+  const dayNumber = (day) => Date.parse(day + "T00:00:00Z") / DAY;
+  function renderNumbers() {
+    if (!ready()) { $("summary").textContent = $("flow").textContent = ""; return; }
+    const waiting = questions.filter(isWaiting);
+    // DISABLED-IN-PUBLIC: rules feature
+    // const proposed = questions.filter((q) => q.proposal && !ruleDecision(q).state).length;
+    $("summary").textContent = [
+      count(new Set(waiting.map(lineOf)).size, "session") + " waiting on you",
+      count(waiting.length, "open question"),
+      count(waiting.filter((q) => q.blocker).length, "blocker"),
+      count(questions.filter(isUnsent).length, "answer") + " not yet sent",
+    ].join(" · "); // DISABLED-IN-PUBLIC: rules feature: before the join, .concat(proposed ? [count(proposed, "proposed rule")] : [])
+    const today = dayNumber(ownerDay(Date.now()));
+    const recent = (day) => dayNumber(day) > today - FLOW_DAYS;
+    const decided = questions.filter((q) => !isWaiting(q) && q.status !== "withdrawn" && current(q).answer);
+    // Answers from before the sync have no time; they count in no day.
+    const answered = decided.filter((q) => current(q).answeredAt && recent(ownerDay(Date.parse(current(q).answeredAt))));
+    const perDay = (n) => (n / FLOW_DAYS).toFixed(1);
+    const ages = waiting.map((q) => Math.max(0, today - dayNumber(q.asked))).sort((a, b) => a - b);
+    const mid = ages.length >> 1;
+    const median = ages.length % 2 ? ages[mid] : (ages[mid - 1] + ages[mid]) / 2;
+    $("flow").textContent = [
+      "Last " + FLOW_DAYS + " days. Opened per day: " + perDay(questions.filter((q) => recent(q.asked)).length),
+      "Answered per day: " + perDay(answered.length) + " (yours " + perDay(answered.filter((q) => !isMarshals(q)).length) + ")",
+      "Median age of open questions: " + (ages.length ? count(median, "day") : "none open"),
+      "Backlog: " + (answered.length ? (waiting.length * FLOW_DAYS / answered.length).toFixed(1) + " days" : "no answers in " + FLOW_DAYS + " days"),
+    ].join(" · ");
+  }
+
+  function renderBar() {
+    const bar = $("bar"); bar.textContent = "";
+    const counts = {};
+    questions.forEach((q) => { const p = projectOf(q); counts[p] = (counts[p] || 0) + (isWaiting(q) ? 1 : 0); });
+    const total = Object.values(counts).reduce((a, b) => a + b, 0);
+    const codes = Object.keys(counts).sort((a, b) => projectRank(a) - projectRank(b) || a.localeCompare(b));
+    [["ALL", "All", total]].concat(codes.map((p) => [p, PROJECTS[p] || p, counts[p]])).forEach(([key, name, n]) => {
+      const b = button("chip", ready() ? name + " " + n : name, () => { filter = key; confirmAll = null; render(); });
+      b.setAttribute("aria-pressed", String(filter === key)); bar.appendChild(b);
+    });
+    const toggle = (text, on, fn) => {
+      const t = el("label", "toggle"), cb = el("input"); cb.type = "checkbox"; cb.checked = on;
+      cb.addEventListener("change", () => { fn(cb.checked); render(); });
+      t.append(cb, text); bar.appendChild(t);
+    };
+    toggle("Show sessions with no open questions", showQuiet, (v) => { showQuiet = v; });
+    toggle("Show archived", showArchived, (v) => { showArchived = v; });
+    toggle("Show locked and closed", showClosed, (v) => { showClosed = v; });
+  }
+
+  // --- writing: answers/<ID> and locks/<ID>, nothing else ---
+
+  // Each save is a record of its own that never changes: "ID~checksum". The sync asks for those not
+  // taken yet, refuses a wrongly copied one, and a mark can only fit the one it read. The checksum is
+  // CRC-32 of the ID and the fields in order, as checksum() in board_sync.py.
+  const unbroken = (text) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(new TextEncoder().encode(text)); // half an emoji cannot be stored
+  function save(collection, id, fields) {
+    const data = Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, unbroken(v)]));
+    let c = -1;
+    for (const byte of new TextEncoder().encode([id, ...Object.values(data)].join("\x1f"))) {
+      c ^= byte;
+      for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xEDB88320 : c >>> 1;
+    }
+    const name = id + "~" + (~c >>> 0).toString(16).padStart(8, "0");
+    return db.collection(collection).doc(name).set({ ...data, taken: false });
+  }
+  const saveAnswer = (id, { choice, note, at }) => save("answers", id, { choice, note, at });
+  // DISABLED-IN-PUBLIC: rules feature: saveReview also took a rule, saved as ...(rule ? { rule } : {}).
+  const saveReview = (id, { answer, source, answeredAt, at, answerKey }, state) =>
+    save("locks", id, { answer, source, answeredAt, at, ...(state ? { state } : {}), ...(answerKey ? { answerKey } : {}) });
+
+  const saveError = (e) => (e && e.code === "invalid_argument") ? "Only the board's owner can save." :
+    e === CHANGED ? "Not saved: it changed meanwhile. Look again." :
+    e === NOT_LOADED ? "Not saved: the latest data is not loaded." : "Could not save. Try again in a moment.";
+  // What the owner had in front of them. A save or lock goes through only while that is still true.
+  // Everything on the card counts, except the sync's own bookkeeping; current() stands in for the answer.
+  function seen(q) {
+    const { status, answer, answerNote, answeredAt, answerSource, answerKey, relayedAt, relayedBy, review, ...shown } = q;
+    return JSON.stringify([shown, isWaiting(q), isLocked(q), isArchived(q), current(q)]);
+  }
+  const CHANGED = { code: "changed" }, NOT_LOADED = { code: "not_loaded" };
+  // The one check before any write: the page has the server's data, and the card is still what the owner saw.
+  // DISABLED-IN-PUBLIC: rules feature: confirmSeen took a third argument, forRule, which let a locked card through:
+  //   if (!q || saving.has(id) || (isLocked(q) && !forRule) || seen(q) !== was) throw CHANGED;
+  function confirmSeen(id, was) {
+    if (!canSave()) throw NOT_LOADED;
+    const q = questions.find((x) => x.id === id);
+    if (!q || saving.has(id) || isLocked(q) || seen(q) !== was) throw CHANGED;
+    return q;
+  }
+  // Every answer is written here. "was" is seen(q) at the moment Save was tapped.
+  async function writeAnswer(id, was, choice, note) {
+    const q = confirmSeen(id, was);
+    if (isClosed(q) || !(choice || note.trim())) throw CHANGED; // the buttons do not offer these
+    // Later than every answer it replaces, whatever this device's clock says: the latest time wins.
+    const before = [baseTime(q), isPending(q) ? Date.parse(answers[id].at) : 0, lastSaved[id] || 0];
+    const at = lastSaved[id] = Math.max(Date.now(), ...before.map((t) => t + 1000));
+    saving.add(id); saveErrors.delete(id); render();
+    try {
+      await saveAnswer(id, { choice, note: note.trim(), at: new Date(at).toISOString() });
+      delete drafts[id]; keepDrafts(); editing.delete(id);
+    } finally { saving.delete(id); }
+  }
+  const lockItem = (q) => { const c = current(q); return { id: q.id, was: seen(q), ...c }; };
+  // Later than the earlier taps on the same answer, also when this device's clock runs behind another.
+  const reviewTime = (id) => new Date(Math.max(Date.now(), ...(locks[id] || []).map((l) => Date.parse(l.at) + 1))).toISOString();
+  const DONE = { "": "locked", archived: "archived", open: "back to review" };
+  // state: "" locks, "archived" archives, "open" undoes an archive.
+  async function writeReviews(items, state) {
+    let done = 0; const changed = [];
+    try {
+      for (const { id, was, answer, source, answeredAt, answerKey } of items) {
+        try { confirmSeen(id, was); } catch (e) { if (e !== CHANGED) throw e; changed.push(id); continue; }
+        await saveReview(id, { answer, source, answeredAt, at: reviewTime(id), answerKey }, state); done++;
+      }
+      $("msg").textContent = count(done, "answer") + " " + DONE[state] + "." + (changed.length ? " " + changed.join(", ") + " changed, so not " + DONE[state] + ". Look again." : "");
+    } catch (e) { $("msg").textContent = done + " of " + items.length + " " + DONE[state] + ". " + saveError(e); }
+    render();
+  }
+
+  // The page version before this one saved one document per question, without checksum or mark, which
+  // the sync never asks for. What the files do not have yet is saved again as a record, word for word.
+  // Doing it twice gives the same record.
+  let old = { answers: {}, locks: {} };
+  async function carryOver() {
+    try {
+      for (const q of questions) {
+        const a = old.answers[q.id], l = old.locks[q.id], locked = !q.lockedAt && isLocked(q), c = current(q);
+        if (a && isPending(q) && answers[q.id] === a) await saveAnswer(q.id, a);
+        if (l && locked && l.answer === c.answer && l.answeredAt === c.answeredAt) await saveReview(q.id, { ...l, source: c.source, answerKey: c.answerKey });
+      }
+    } catch (e) { $("msg").textContent = "Some answers saved on the earlier page have not been passed on. Reload to try again."; }
+  }
+
+  /* DISABLED-IN-PUBLIC: rules feature
+  async function decideRule(q, was, state) {
+    try {
+      confirmSeen(q.id, was, true);
+      await saveReview(q.id, { ...current(q), at: reviewTime(q.id) }, state, q.proposal);
+      again.delete(q.id);
+      $("msg").textContent = "Saved: " + (state === "adopted" ? "adopt" : "reject") + " the rule from " + q.id + ".";
+    } catch (e) { $("msg").textContent = saveError(e); }
+    render();
+  }
+  */
+
+  // --- one card ---
+
+  function statusText(q) {
+    if (isClosed(q)) return q.status;
+    if (isWaiting(q)) return "open";
+    return isUnsent(q) ? "answered, not sent yet" : "sent to session";
+  }
+  /* DISABLED-IN-PUBLIC: rules feature
+  // A rule Marshal proposes from one of the owner's locked answers: the rule, their reason, where it came from.
+  function ruleCard(q) {
+    const at = q.proposal.lastIndexOf(' Why: "'), { state: said, taken } = ruleDecision(q), was = seen(q);
+    const c = el("article", "card"); c.setAttribute("aria-label", "Rule from " + q.id);
+    const meta = el("div", "meta"), p = projectOf(q);
+    meta.append(el("span", "pill " + (said ? "done" : "wait"), said ? "you said " + (said === "adopted" ? "adopt" : "reject") + (taken ? ", taken in" : ", not taken in yet") : "proposed rule"), " ", el("span", null, "for " + (PROJECTS[p] || p)));
+    c.append(meta, el("h3", null, q.proposal.slice(0, at)), el("p", "why", "Your reason: “" + q.proposal.slice(at + 7, -1) + "”"),
+      el("p", "blocks", "From your answer to " + q.id + ": " + q.title));
+    const row = el("div", "row");
+    // Taken in: the card goes with the next publish. If it stays, the same wording was proposed anew.
+    if (taken && !again.has(q.id)) { row.appendChild(button("chip", "Decide again", () => { again.add(q.id); render(); })); c.appendChild(row); return c; }
+    [["Adopt", "adopted", "save"], ["Reject", "rejected", "chip"]].filter(([, state]) => taken || state !== said).forEach(([text, state, cls]) => {
+      const b = button(cls, text, () => { b.disabled = true; decideRule(q, was, state); });
+      b.disabled = !canSave(); row.appendChild(b);
+    });
+    c.appendChild(row); return c;
+  }
+  */
+  function answerText(q, c) {
+    const o = (q.options || []).find((x) => x.key === c.answer);
+    return c.answer + (o ? " (" + o.text + ")" : "");
+  }
+  function card(q) {
+    const waiting = isWaiting(q), cur = current(q), locked = isLocked(q), archived = isArchived(q), form = waiting || (editing.has(q.id) && !locked && !isClosed(q));
+    const c = el("article", "card" + (q.blocker && waiting ? " blocker" : "")); c.setAttribute("aria-label", q.id);
+    const meta = el("div", "meta");
+    if (waiting && numbers.has(q.id)) meta.appendChild(el("span", "num", numbers.get(q.id)));
+    else if (waiting && !typable(q)) meta.append(el("span", "pill plain", "answer on the card"), " ");
+    meta.append(el("span", "qid", q.id), " ", el("span", "pill " + (waiting ? "wait" : "done"), statusText(q)), " ");
+    if (waiting && q.blocker) meta.append(el("span", "pill block", "blocks work"), " ");
+    if (!waiting && cur.answer) {
+      meta.append(el("span", "pill plain", isMarshals(q) ? "Marshal's call" : cur.source ? "your answer" : "old answer, who decided is not recorded"), " ");
+      if (q.status !== "withdrawn") meta.append(el("span", "pill plain", locked ? "locked" : archived ? "archived" : "not locked"), " ");
+    }
+    meta.append(el("span", null, q.session), " ", el("span", null, "asked " + q.asked));
+    c.append(meta, el("h3", null, q.title), el("p", "why", q.why), el("p", "blocks", "Blocks: " + q.blocks));
+    /* DISABLED-IN-PUBLIC: rules feature
+    if (q.rule) {
+      const o = (q.options || []).find((x) => x.key === q.rule.predicts);
+      c.appendChild(el("p", "blocks", "Rule " + q.rule.id + " predicts " + q.rule.predicts + (o ? " (" + o.text + ")" : "") + ". Shown only; it answers nothing."));
+    }
+    */
+    if (!waiting && (cur.answer || cur.note)) c.appendChild(el("div", "answer", (cur.answer ? "Answer: " + answerText(q, cur) : "Why") + (cur.note ? ". Note: " + cur.note : "")));
+    if (q.doneNote) c.appendChild(el("p", "blocks", "Landed: " + q.doneNote));
+    if (form) c.append(...answerForm(q, waiting ? null : cur));
+    else if (toReview(q)) {
+      const row = el("div", "row"), lock = button("save", "Lock", () => { lock.disabled = true; writeReviews([lockItem(q)], ""); });
+      const shelve = button("chip", "Archive", () => { shelve.disabled = true; writeReviews([lockItem(q)], "archived"); });
+      lock.disabled = shelve.disabled = !canSave() || isBusy(q.id); row.append(lock, shelve);
+      if (!isClosed(q)) row.appendChild(button("chip", "Change answer", () => { editing.add(q.id); render(); }));
+      c.appendChild(row);
+    }
+    else if (archived) {
+      const row = el("div", "row"), back = button("chip", "Back to review", () => { back.disabled = true; writeReviews([lockItem(q)], "open"); });
+      back.disabled = !canSave(); row.appendChild(back); c.appendChild(row);
+    }
+    if (q.link && q.link !== "none") c.appendChild(el("div", "link", "Record: " + q.link));
+    return c;
+  }
+  // An earlier answer that is not one of the keys ("a (finish)"): kept word for word unless another is picked.
+  const recorded = (q, cur) => (cur && cur.answer !== OWN_ANSWER && !(q.options || []).some((o) => o.key === cur.answer) ? cur.answer : null);
+  // What the owner typed but has not saved. A draft belongs to the answer it was started from: once they have
+  // answered on another device, the form starts from that answer. A Marshal's call does not end a draft.
+  function draftFor(q, cur) {
+    const base = cur ? cur.answeredAt + " " + cur.answer : "open", d = drafts[q.id];
+    const key = (k) => (k === recorded(q, cur) || (q.options || []).some((o) => o.key === k) ? k : null);
+    // Drafts of the first page version have no base; the owner typed them, so they get to see them.
+    if (d && (!d.base || d.base === base || (cur && isMarshals(q)))) return { choice: key(d.choice), note: d.note || "", base };
+    return { choice: cur ? key(cur.answer) : null, note: cur && !isMarshals(q) ? cur.note : "", base };
+  }
+  function answerForm(q, cur) {
+    const d = draftFor(q, cur), busy = isBusy(q.id), old = recorded(q, cur);
+    const keep = () => { drafts[q.id] = d; keepDrafts(); };
+    const nothing = () => (!d.choice && !d.note.trim()) ||
+      (cur && !isMarshals(q) && (d.choice || OWN_ANSWER) === cur.answer && d.note.trim() === cur.note.trim());
+    const opts = el("div", "opts"); opts.setAttribute("role", "radiogroup"); opts.setAttribute("aria-label", "Options");
+    (old ? [{ key: old, text: "(your answer as recorded)" }] : []).concat(q.options || []).forEach((o) => {
+      const row = el("label", "opt" + (d.choice === o.key ? " sel" : "")), r = el("input");
+      r.type = "radio"; r.name = "q-" + q.id; r.id = "q-" + q.id + "-" + o.key; r.checked = d.choice === o.key; r.disabled = busy;
+      r.addEventListener("change", () => { d.choice = o.key; keep(); render(); });
+      const lbl = el("div", "lbl"); lbl.append(el("span", "key", o.key), o.text);
+      if (q.rec === o.key) lbl.appendChild(el("span", "rec", "recommended"));
+      row.append(r, lbl);
+      if (o.effect) row.appendChild(el("div", "eff", o.effect));
+      opts.appendChild(row);
+    });
+    if (cur || d.choice) {
+      const row = el("label", "opt" + (d.choice ? "" : " sel")), r = el("input");
+      r.type = "radio"; r.name = "q-" + q.id; r.id = "q-" + q.id + "--none"; r.checked = !d.choice; r.disabled = busy;
+      r.addEventListener("change", () => { d.choice = null; keep(); render(); });
+      row.append(r, el("div", "lbl", "None of these: my note is the answer")); opts.appendChild(row);
+    }
+    const ta = el("textarea"); ta.id = "note-" + q.id; ta.value = d.note; ta.disabled = busy;
+    ta.setAttribute("aria-label", "Note or your own answer"); ta.placeholder = "Optional note or your own answer";
+    const row = el("div", "row"), off = () => busy || !canSave() || nothing();
+    const save = button("save", busy ? "Saving…" : "Save answer", async () => {
+      try {
+        await writeAnswer(q.id, seen(q), d.choice || "", d.note);
+        $("msg").textContent = q.id + " saved: " + (d.choice || "your own answer") + ". It is under To review, where you can change or lock it.";
+      } catch (e) { saveErrors.set(q.id, saveError(e)); }
+      render();
+    });
+    save.disabled = off();
+    ta.addEventListener("input", () => { d.note = ta.value; keep(); save.disabled = off(); });
+    row.append(save);
+    if (cur) {
+      const back = button("chip", "Keep the answer", () => { editing.delete(q.id); delete drafts[q.id]; keepDrafts(); render(); });
+      back.disabled = busy; row.append(back);
+    }
+    row.append(el("span", "msg", saveErrors.get(q.id) || (cur && drafts[q.id] && !busy && !nothing() ? "Typed here, not saved yet." : "")));
+    return [opts, ta, row];
+  }
+
+  // --- the list ---
+
+  const sessionOpen = (line) => search !== "" || !collapsed.has(line);
+  function group(open, label, onToggle) {
+    const box = el("details", "grp"), s = el("summary", "sub-h"); box.open = open; s.append(...label);
+    s.addEventListener("click", (e) => { e.preventDefault(); if (search === "") { onToggle(!open); render(); } });
+    box.appendChild(s); return box;
+  }
+  function sessions(inToday) {
+    const lines = new Map();
+    questions.forEach((q) => { if (!lines.has(lineOf(q))) lines.set(lineOf(q), []); lines.get(lineOf(q)).push(q); });
+    return [...lines.values()].map((all) => {
+      all.sort(byId);
+      const newest = all.reduce((a, b) => (b.asked > a.asked || (b.asked === a.asked && numOf(b) > numOf(a)) ? b : a));
+      const waiting = all.filter(isWaiting), decided = all.filter((q) => !isWaiting(q) && q.status !== "withdrawn" && current(q).answer);
+      return { line: lineOf(newest), project: projectOf(newest), first: all[0], name: newest.session.replace(/ \(your pane\)$/, ""),
+        waiting, here: waiting.filter((q) => !inToday.has(q.id) && matches(q)), shown: all.some(matches),
+        counts: !ready() ? "" : [": " + waiting.length + " of " + (waiting.length + decided.length) + " waiting", count(waiting.filter((q) => q.blocker).length, "blocker"),
+          count(decided.filter(isMarshals).length, "Marshal's call", "Marshal's calls"), decided.filter((q) => !isMarshals(q)).length + " answered"]
+          .concat(waiting.some((q) => inToday.has(q.id)) ? [waiting.filter((q) => inToday.has(q.id)).length + " in Today"] : []).join(" · ") };
+    }).filter((s) => s.shown && (s.waiting.length || showQuiet)).sort((a, b) => byId(a.first, b.first));
+  }
+  function section(name) { const s = el("section", "list"); s.setAttribute("aria-label", name); s.appendChild(el("h2", "group-h", name)); return s; }
+  function reviewGroup(key, name, qs) {
+    const open = search !== "" || openGroups.has(key);
+    const box = group(open, [name + " (" + qs.length + ")"], (on) => { if (on) openGroups.add(key); else openGroups.delete(key); confirmAll = null; });
+    if (!open || !qs.length) return box;
+    const row = el("div", "row");
+    if (confirmAll && confirmAll.key === key) {
+      const { items, state } = confirmAll, yes = button("save", "Yes, " + (state ? "archive" : "lock") + " these " + items.length, () => { confirmAll = null; writeReviews(items, state); });
+      yes.disabled = !canSave();
+      row.append(yes,
+        button("chip", "Cancel", () => { confirmAll = null; render(); }),
+        el("span", "msg", state ? "You can bring an archived answer back." : "A locked answer can only be changed by a new question."));
+    } else {
+      [["Lock all shown", ""], ["Archive all shown", "archived"]].forEach(([text, state]) => {
+        const b = button("chip", text + " (" + qs.length + ")", () => { confirmAll = { key, state, items: qs.map(lockItem) }; render(); });
+        b.disabled = !canSave() || saving.size + held.size > 0; row.appendChild(b);
+      });
+    }
+    box.append(row, ...qs.map(card)); return box;
+  }
+
+  const numbersFrozen = () => $("batch-box").value.trim() !== "";
+  // Only a card whose every key can be typed after a number gets one: "1a 2a 3a" is also a key.
+  const typable = (q) => (q.options || []).length > 0 && q.options.every((o) => /^[a-z][a-z+]*$/i.test(o.key));
+  // A live update rebuilds the list; the owner keeps their place in the note being typed.
+  function render() {
+    const at = document.activeElement, typing = at && at.tagName === "TEXTAREA" && $("list").contains(at) ? [at.id, at.selectionStart, at.selectionEnd] : null;
+    renderAll();
+    const box = typing && $(typing[0]);
+    if (box && !box.disabled) { box.focus({ preventScroll: true }); box.setSelectionRange(typing[1], typing[2]); }
+  }
+  function renderAll() {
+    renderNumbers(); renderBar();
+    const list = $("list"); list.textContent = "";
+    if (!allGot()) { renderBatch(); return; }
+    if (!questions.length) { list.appendChild(el("div", "empty", "No questions yet.")); renderBatch(); return; }
+    const top = todayList(), inToday = new Set(top.map((q) => q.id)), today = top.filter(matches), tree = sessions(inToday);
+    const todayOpen = search !== "" || !todayClosed;
+    if (!numbersFrozen()) {
+      const visible = (todayOpen ? today : []).concat(...tree.filter((s) => sessionOpen(s.line)).map((s) => s.here)).filter(typable);
+      numbers = new Map(visible.map((q, i) => [q.id, i + 1]));
+    }
+    const t = el("section", "list"), tbox = group(todayOpen, [el("h2", "group-h", "Today")], (on) => { todayClosed = !on; store(TODAY_KEY, todayClosed); });
+    t.setAttribute("aria-label", "Today"); t.appendChild(tbox); list.appendChild(t);
+    if (todayOpen) tbox.append(...(today.length ? today.map(card) : [el("div", "empty", "Nothing here.")]));
+
+    /* DISABLED-IN-PUBLIC: rules feature
+    const proposals = questions.filter((q) => q.proposal && matches(q)).sort(byId);
+    if (proposals.length) { const rules = section("Proposed rules"); rules.append(...proposals.map(ruleCard)); list.appendChild(rules); }
+    */
+
+    const by = section("By session"); let project = null;
+    tree.forEach((s) => {
+      if (s.project !== project) { project = s.project; by.appendChild(el("h3", "project-h", PROJECTS[project] || project)); }
+      const label = [s.name + " · " + s.line, el("span", "cnt", s.counts)];
+      if (!s.here.length) { const row = el("div", "sub-h"); row.append(...label); by.appendChild(row); return; }
+      const open = sessionOpen(s.line);
+      const box = group(open, label, (on) => { if (on) collapsed.delete(s.line); else collapsed.add(s.line); store(COLLAPSE_KEY, [...collapsed]); });
+      if (open) box.append(...s.here.map(card));
+      by.appendChild(box);
+    });
+    list.appendChild(by);
+
+    const rest = questions.filter((q) => !isWaiting(q) && matches(q)).sort(byId), review = rest.filter(toReview);
+    const r = section("To review");
+    r.append(reviewGroup("marshal", "Marshal's calls", review.filter(isMarshals)), reviewGroup("owner", "Your answers", review.filter((q) => !isMarshals(q))));
+    list.appendChild(r);
+    if (showArchived || search !== "") { const shelf = section("Archived"); shelf.append(...rest.filter(isArchived).map(card)); list.appendChild(shelf); }
+    if (showClosed || search !== "") { const done = section("Locked and closed"); done.append(...rest.filter((q) => !toReview(q) && !isArchived(q)).map(card)); list.appendChild(done); }
+    renderBatch();
+  }
+
+  // --- batch answers: "1a 2y 3n" ---
+
+  function parseBatch(text) {
+    const entries = [], found = new Map(), pattern = /(\d+)[.:)]?\s*([a-z][a-z+]*)|[^\s,;]+/gi;
+    for (const m of text.matchAll(pattern)) {
+      const e = { raw: m[0].replace(/[.:)\s]/g, "") };
+      entries.push(e);
+      if (!m[1]) { e.raw = m[0]; e.problem = "not understood"; continue; }
+      const q = questions.find((x) => numbers.get(x.id) === Number(m[1]));
+      if (!q) { e.problem = "not saved, no question has number " + m[1]; continue; }
+      e.q = q; e.n = m[1];
+      const keys = (q.options || []).map((o) => o.key);
+      e.option = (q.options || []).find((o) => o.key.toLowerCase() === m[2].toLowerCase());
+      if (!isWaiting(q)) e.problem = "not saved, " + q.id + " is already " + (q.status === "withdrawn" ? "withdrawn" : "answered");
+      else if (!e.option) e.problem = "not saved, " + q.id + " has " + (keys.join(" or ") || "no options; answer it on its card");
+      else found.set(q.id, (found.get(q.id) || []).concat(e));
+    }
+    found.forEach((same, id) => {
+      if (new Set(same.map((e) => e.option.key)).size > 1) same.forEach((e) => { e.problem = "not saved, two answers for " + id; e.twice = true; });
+      else same.slice(1).forEach((e) => { e.repeat = true; });
+    });
+    return entries;
+  }
+  function renderBatch() {
+    if (batchBusy) return;
+    const out = $("batch-out"); out.textContent = "";
+    const entries = parseBatch($("batch-box").value), good = entries.filter((e) => !e.problem && !e.repeat), warned = new Set();
+    if (batchError) out.appendChild(el("div", "msg", batchError));
+    entries.forEach((e) => {
+      if (e.repeat || (e.twice && warned.has(e.n))) return;
+      if (e.twice) warned.add(e.n);
+      const note = !e.problem && drafts[e.q.id] && drafts[e.q.id].note.trim() ? " With your note." : "";
+      out.appendChild(el("div", e.problem ? "flag" : "means", e.problem ? (e.twice ? e.n : e.raw) + ": " + e.problem :
+        e.n + " " + e.q.id + ": " + e.option.key + " (" + e.option.text + "). " + e.q.title + note));
+    });
+    if (good.length) {
+      const b = button("save", "Save " + count(good.length, "answer"), () => saveBatch(entries, good));
+      b.disabled = !canSave(); out.appendChild(b);
+    }
+  }
+  async function saveBatch(entries, good) {
+    const box = $("batch-box"), failed = new Map();
+    good.forEach((e) => { e.was = seen(e.q); e.note = (drafts[e.q.id] || { note: "" }).note; held.add(e.q.id); });
+    batchBusy = true; box.disabled = true;
+    $("batch-out").querySelector("button").disabled = true; render();
+    for (const e of good) {
+      try { await writeAnswer(e.q.id, e.was, e.option.key, e.note); } catch (err) { failed.set(e, err); }
+      held.delete(e.q.id);
+    }
+    // What was not saved stays in the box, in the order it was typed.
+    box.value = entries.filter((e) => e.problem || failed.has(e)).map((e) => e.raw).join(" ");
+    batchError = [...failed].map(([e, err]) => e.raw + ": " + saveError(err)).join(" ");
+    const saved = good.length - failed.size;
+    $("msg").textContent = saved ? count(saved, "answer") + " saved, under To review." : "";
+    batchBusy = false; box.disabled = false; render(); keepBatch();
+  }
+  // A reload must not lose what was typed, nor move a number to another card: the text is kept with the
+  // numbers seen, and a card that has changed since loses its number.
+  function keepBatch() {
+    const text = $("batch-box").value;
+    store(BATCH_KEY, text.trim() ? { text, cards: questions.filter((q) => numbers.has(q.id)).map((q) => [q.id, numbers.get(q.id), seen(q)]) } : null);
+  }
+  function restoreBatch() {
+    const kept = stored(BATCH_KEY, null);
+    if (!kept) return;
+    $("batch-box").value = kept.text;
+    const now = new Map(questions.map((q) => [q.id, seen(q)]));
+    numbers = new Map(kept.cards.filter(([id, , was]) => now.get(id) === was).map(([id, n]) => [id, n]));
+  }
+  $("batch-box").addEventListener("input", () => { batchError = ""; render(); keepBatch(); });
+  $("search").addEventListener("input", (e) => { search = e.target.value.trim(); confirmAll = null; render(); });
+
+  function showTab(help) {
+    $("view-help").hidden = !help; $("view-questions").hidden = help;
+    $("tab-help").setAttribute("aria-selected", String(help)); $("tab-questions").setAttribute("aria-selected", String(!help));
+  }
+  $("tab-help").addEventListener("click", () => showTab(true));
+  $("tab-questions").addEventListener("click", () => showTab(false));
+
+  // One line says what is on the screen when it is not the server's latest.
+  let problem = "", slow = false;
+  function status() {
+    $("status").textContent = problem || (ready() ? "" : (allGot() ?
+      "This is a copy saved on this device and may be old. Counts and saving start once the latest has loaded." : "Loading questions…") +
+      (slow ? " The board's data can't be reached yet; it will appear when the connection returns." : ""));
+  }
+  showTab(false); render(); status();
+  setTimeout(() => { slow = true; status(); }, 10000);
+  function arrived(name, isFresh) {
+    const first = !ready();
+    got[name] = true; if (isFresh) fresh[name] = true;
+    const start = first && ready();
+    if (start) restoreBatch();
+    render(); status();
+    if (start && db) carryOver();
+  }
+  function failed(name) {
+    fresh[name] = false; problem = "The " + name + " could not be loaded. Reload the page; nothing can be saved until then.";
+    render(); status();
+  }
+  // The settings the page needs: board.json, which board_sync.py builds from config/marshal.json.
+  function useSettings(s) {
+    const list = Array.isArray(s.projects) ? s.projects.filter((p) => p && typeof p.code === "string") : [];
+    PROJECTS = Object.fromEntries(list.map((p) => [p.code, typeof p.name === "string" && p.name ? p.name : p.code]));
+    ORDER = list.map((p) => p.code);
+    LAST_LINES = Array.isArray(s.lastSessions) ? s.lastSessions.filter((l) => typeof l === "string") : [];
+    try { new Intl.DateTimeFormat("en-CA", { timeZone: s.timezone }); TIMEZONE = s.timezone; } catch (e) { throw new Error("unknown time zone"); }
+    if (typeof s.owner === "string" && s.owner.trim()) document.title = s.owner.trim() + "'s Decision Board";
+    if (ORDER.length) $("help-order").textContent = ORDER.map((p) => PROJECTS[p]).join(", ");
+  }
+  (async () => {
+    try {
+      const reply = await fetch("board.json", { cache: "no-cache" });
+      if (!reply.ok) throw reply.status;
+      useSettings(await reply.json()); arrived("settings", true);
+    } catch (e) { failed("settings"); }
+  })();
+  (async () => {
+    try {
+      const reply = await fetch("questions.json", { cache: "no-cache" });
+      if (!reply.ok) throw reply.status;
+      questions = await reply.json(); arrived("questions", true);
+    } catch (e) { failed("questions"); }
+  })();
+  (async () => {
+    db = await claude.use("db");
+    if (!db) { problem = "Saved data is not available in this view. Open the board on claude.ai while signed in."; status(); return; }
+    ["answers", "locks"].forEach((name) => db.collection(name).onSnapshot((snap) => {
+      const byQuestion = {};
+      // The latest; of two of the same moment, the greater name, as read_inbox() in board_sync.py.
+      const later = (a, b) => (Date.parse(b.at) - Date.parse(a.at) || (recordName.get(b) > recordName.get(a) ? 1 : -1)) > 0 ? b : a;
+      old[name] = {};
+      snap.docs.forEach((d) => {
+        const [id, check] = d.id.split("~"), data = d.data();
+        (byQuestion[id] = byQuestion[id] || []).push(data);
+        recordName.set(data, d.id);
+        if (!check) old[name][id] = data;
+      });
+      if (name === "locks") locks = byQuestion;
+      else answers = Object.fromEntries(Object.entries(byQuestion).map(([id, all]) => [id, all.reduce(later)]));
+      arrived(name, !snap.metadata.fromCache);
+    }, () => failed(name)));
+  })();
+})();
+</script>
+</body>
+</html>

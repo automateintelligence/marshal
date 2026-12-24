@@ -93,7 +93,7 @@ from session_records import (
 )
 
 sys.path.insert(0, _here)
-from settings import SettingsError, load_settings, require, sweep_cache, watch_repos
+from settings import SettingsError, load_settings, sweep_cache, watch_repos
 
 # DISABLED-IN-PUBLIC: session restart
 # from restart_plan import (
@@ -731,7 +731,7 @@ def main(argv: list[str] | None = None) -> int:
     now = now or datetime.now(UTC)
     try:
         settings = load_settings(repo)
-        zone = str(require(settings, "timezone"))
+        zone = settings["timezone"]
         extra_repos = watch_repos(settings)
     except SettingsError as err:
         print(f"precheck: {err}", file=sys.stderr)

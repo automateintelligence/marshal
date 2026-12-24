@@ -96,7 +96,7 @@ OpenAI Codex: not supported yet. See [ROADMAP.md](https://github.com/automateint
 Your filled-in `state/` holds notes about your work. It must live only in your own PRIVATE repo.
 
 - Make your own private repo (install step 5, or the template route). Never fork the public Marshal repo for your workspace: a fork of a public repo is public. Never push your filled-in `state/` to the public Marshal repo.
-- `/marshal:init` makes a fresh repo with no history and no remote, and installs a git `pre-push` guard (`scripts/git-hooks/pre-push`; template users run `sh scripts/install-git-hooks.sh`). The guard refuses any push to github.com/automateintelligence/marshal (https or ssh, with or without `.git`). It also refuses a push to any repo GitHub reports as public when `state/` differs from the shipped templates. That check needs the `gh` CLI; without `gh` the guard blocks only the public Marshal repo and prints a warning.
+- `/marshal:init` makes a fresh repo with no history and no remote, and installs a git `pre-push` guard (`scripts/git-hooks/pre-push`; template users run `sh scripts/install-git-hooks.sh`). The guard refuses any push to github.com/automateintelligence/marshal (https or ssh, with or without `.git`). It also refuses a push to any repo GitHub reports as public when `state/` differs from the shipped templates, or when `config/marshal.json` (your settings) is in the push. That check needs the `gh` CLI. If privacy cannot be verified (missing `gh`, a failed lookup, or another hosting service), private state and `config/marshal.json` are refused, including commits in the history being pushed. Local filesystem remotes and pristine templates remain allowed.
 - In the public Marshal repo, a GitHub Actions check (`.github/workflows/guard-state.yml`) fails any pull request that changes `state/` unless it carries the `template-change` label.
 
 ## Optional: permanent worker rules, Codex second opinion
@@ -112,12 +112,13 @@ Your filled-in `state/` holds notes about your work. It must live only in your o
 | `tmux` | Marshal reads other sessions' screens (`tmux capture-pane`) and can message them |
 | `git` and the `gh` CLI (logged in: `gh auth login`) | state is committed and pushed to your private repo; PRs and issues are read with `gh`; the push guard asks `gh` whether a repo is public |
 | `sh`, `awk`, `sed`, `grep` | the plugin's SessionStart hook and `/marshal:init` (POSIX, no other dependencies) |
-| `python3` | the tests, and the optional bus |
+| `python3` | the tests, the optional bus, the optional usage recorder, and the optional Cost Board (3.10 or newer) |
 | `jq`, GNU `date`, `flock`, `cron` | the optional usage recorder (hourly budget reading) |
+| `bash` 4.1 or newer, `flock` | the optional test slots |
 | `flock`, `timeout`, `cron` | the optional cron sweep |
 | Codex CLI (optional) | a second opinion before Marshal decides for you (`state/checklist.md` section 12) |
 
-Developed and tested on Linux and WSL. The usage recorder uses GNU `date` and `flock`, which stock macOS does not have.
+Developed and tested on Linux and WSL. The usage recorder uses GNU `date`, `flock` and `/proc`, and the test slots use `flock`; stock macOS does not have them.
 
 ## Without the plugin: use this repo as a template
 
@@ -182,17 +183,23 @@ docs/LICENSE-ponytail.txt  MIT license of Ponytail, which the "Writing code" rul
 docs/example-global-CLAUDE.md  example personal ~/.claude/CLAUDE.md (edit)
 docs/codex-without-sandbox.md  running Codex where its sandbox cannot start
 docs/usage-recorder-spec.md   why the budget recorder works the way it does
-docs/specs/               design of the optional bus
+docs/specs/               design of the optional bus, the Decision Board and the Cost Board
 state/                    everything Marshal knows (templates with one EXAMPLE line each)
   checklist.md              the loop: budget gate, repo scan, needs-you, sessions, hygiene, reporting
   sessions.md priorities.md decisions.md watch.md budget.md usage.md loop-log.md
   projects.md repos.md incidents.md morning-brief-template.md bus.md
 scripts/usage/            hourly budget reading from the statusline (no model call), with tests
+  cost_board.py           OPTIONAL Cost Board: usage and estimated cost per session per day, with tests
 scripts/bus/              OPTIONAL: messages between several Marshals through one GitHub issue, with tests
-scripts/marshal/          OPTIONAL: the cron sweep (precheck.py, sweep.sh, sweep-cron.sh, sweep-prompt.md,
-                          sweep-settings.json, commit-state.sh, pending-message.sh) and settings.py, with tests
-scripts/sessions/         input_box.py and session_records.py, which the sweep precheck reads sessions with, with tests
-config/marshal.example.json  example owner settings (name, time zone, projects); copy to config/marshal.json
+docs/decision-board.html  OPTIONAL: the Decision Board page (design: docs/specs/2026-12-09-decision-board.md)
+scripts/marshal/          OPTIONAL: the board's sync (board_sync.py), cron reminder (remind.py), settings reader
+                          (settings.py, which the Cost Board and the cron sweep use too) and checklist section (checklist-board.md), with tests
+config/marshal.example.json  the workspace settings (owner, time zone, projects, board link, Cost Board prices),
+                          copied with --with-board, --with-cost-board or --with-sweep
+scripts/marshal/suite-slot.sh  OPTIONAL: shared test slots, so sessions do not all run full suites at once (test_suite_slot.sh)
+scripts/marshal/sweep.sh  OPTIONAL: the cron sweep, with precheck.py, sweep-cron.sh, sweep-prompt.md, sweep-settings.json,
+                          sweep-guard.py, commit-state.sh and pending-message.sh, with tests
+scripts/sessions/         input_box.py and session_records.py, which the sweep's precheck reads sessions with, with tests
 .gitattributes            union merge for state/loop-log.md, which the sweep and the live Marshal both append to
 scripts/session-start-worker-rules.sh  the hook's script: prints the worker rules as JSON, nothing if ~/.claude/CLAUDE.md already has them
 scripts/init-workspace.sh      what /marshal:init runs: copies the templates, git init, installs the push guard
@@ -213,12 +220,38 @@ scripts/install-user-skills.sh   copy the vetted skills into ~/.claude/skills (t
   statusline) and `scripts/usage/usage-push.sh` (one hourly cron line). `usage-push.sh` pushes to the git remote
   `origin` on `main`; set `MARSHAL_REMOTE` and `MARSHAL_BRANCH` for others. Why it is built this way:
   `docs/usage-recorder-spec.md`. Without it, Marshal asks you to paste `/usage` at most once a day and runs in the LIGHT tier.
+  Times are shown in the `timezone` of `config/marshal.json` (an IANA name such as `Europe/Berlin`) when that file
+  is there, else in your machine's time zone. The sensor also keeps each session's last context reading in
+  `~/.cache/claude/sessions/` on your machine.
 - **Skills.** The plugin ships them as `/marshal:handoff`, `/marshal:grilling`, `/marshal:grill-with-docs` and `/marshal:domain-modeling`. In a template clone without the plugin, `scripts/install-user-skills.sh` copies the skills in `.claude/skills/` into `~/.claude/skills` so they work in every project.
 - **Bus.** Only if you run more than one Marshal (say, laptop and server). See `scripts/bus/README.md`.
+- **Cost Board.** Shows which sessions use your weekly limit: tokens and an estimate at API list prices for each session and day, read from the transcripts on this machine. Add it with `/marshal:init <same folder>` (answer yes) or `scripts/init-workspace.sh <folder> --with-cost-board`, set your name, time zone and projects in `config/marshal.json`, then run `python3 scripts/usage/cost_board.py` (Python 3.10 or newer; it writes `state/cost-board.md`). Without the budget recorder, add `--since` and `--until` dates. The prices in the example settings are Anthropic's public list prices with the date they were read: check them. A Plan $ column, scaled to your subscription, appears after `--calibrate`. It has its own flag, not `--with-usage`, because it needs a settings file and none of the recorder's `jq`, `cron` or statusline setup. Details: `docs/specs/2026-12-09-cost-board.md`. Like `--with-board`, adding it to a workspace made before the Decision Board replaces the old shipped push guard with the current one (keeping `.bak` copies), so `config/marshal.json` is guarded.
+- **Decision Board.** One page where you answer every open question from your sessions. See "Decision Board" below.
 - **Cron sweep.** Runs the sweep from your crontab instead of a `/loop` in the Marshal session, and spends no model tokens when nothing changed. See "Cron sweep" below.
-- **Adding the recorder, the bus or the sweep to a workspace made by `/marshal:init`:** run `/marshal:init <same folder>` again and answer yes. It copies only the missing files and never overwrites yours (`scripts/init-workspace.sh <folder> --with-usage`, `--with-bus` or `--with-sweep` does the same from a shell).
+- **Test slots.** Several sessions running full test suites at once slow each other down and can run the machine out
+  of memory. `suite-slot <command>` runs the command in one of four shared slots and queues the rest, roughly in arrival
+  order. Get the script with `/marshal:init` (answer yes) or `scripts/init-workspace.sh <folder> --with-test-slots`, then
+  link it once: `mkdir -p ~/.local/bin && ln -s <folder>/scripts/marshal/suite-slot.sh ~/.local/bin/suite-slot`. The
+  worker rules already tell every session to use it when it is there. `SUITE_SLOTS` changes the number of slots (set it
+  the same everywhere) and `SUITE_PRIORITY=1` skips the line, for a merge check other sessions are waiting on. The
+  slots are shared by the sessions of one user account.
+- **Adding an optional piece to a workspace made by `/marshal:init`:** run `/marshal:init <same folder>` again and answer yes. It copies only the missing files and never overwrites yours (`scripts/init-workspace.sh <folder> --with-usage`, `--with-bus`, `--with-test-slots`, `--with-board`, `--with-cost-board` or `--with-sweep` does the same from a shell). To take a newer version of a piece you already have, delete that piece's files first.
 
-### Cron sweep
+## Decision Board
+
+A web page, published as a Claude artifact, that shows every open question from your sessions as a numbered card: who asks, why, what it blocks and what each option leads to. You answer on the card or in one line ("1a 2y 3n"). It has a Today list (blockers first, then your project order), a view by session, and a To review list where you Lock an answer (it is final) or Archive it (seen, nothing more to do; "Show archived" and "Back to review" bring it back). Marshal keeps it in sync with one file per question in `state/questions/`, the truth, and passes each answer to the session that asked, once. How Marshal runs it: the Decision Board section that `--with-board` adds to `state/checklist.md`. Design: `docs/specs/2026-12-09-decision-board.md`.
+
+What it needs:
+- **A Claude plan whose artifacts can keep a database.** The page saves your answers with the artifact `db` capability, and Marshal reads them with the artifact database tools (`db_query`, `db_write`) and publishes with `publish_files`. What we could check (the claude-artifacts tools, runtime contract 0.2.111, December 2026): the capability exists, it is declared per page, by default signed-in people who can open the page read and only Contributors and up write, and per-path rules can narrow that. What we could not check: which Claude plans include artifacts with a database. The tools and their documentation do not say. If your Marshal session has no `db_query` or `publish_files` tool, the board cannot run there.
+- **An interactive Marshal session.** Only an interactive session (or a subagent it starts) has the artifact tools. A headless `claude -p` run does not, so the optional cron reminder (`scripts/marshal/remind.py`) only wakes Marshal; it never touches the board.
+- **`config/marshal.json`**, copied from `config/marshal.example.json` and filled in: your name, your time zone (dates, Today and the times in relayed answers use it), your projects in priority order, and later the board's link. It names your projects, so it stays in your private repo: the push guard refuses to send it to a public repo.
+- `python3` 3.10 or later (standard library only). The page tests need Chrome or Chromium.
+
+Who can see the page: a new artifact is visible to its owner only. If you share it, everyone you share it with can read the page, the questions (`questions.json`), your name and project names (`board.json`) and your saved answers, because the board's database rules let anyone who can open the page read and only you write. Share it only with people who may see all of that.
+
+Not included: the rules feature of the workspace the board was built in (proposed rules from locked answers, rule hints on cards). It is switched off, not deleted: `grep -rn "DISABLED-IN-PUBLIC: rules feature"` finds every part.
+
+## Cron sweep
 
 Every 15 minutes cron runs `scripts/marshal/sweep.sh`. It first runs `scripts/marshal/precheck.py`, which reads the
 system's own records in a few seconds with no model call: the live sessions (`~/.claude/sessions`, `/proc`), each one's
@@ -234,10 +267,12 @@ It needs: Claude Code 2.1.295 or later, `git`, `gh`, `tmux`, Python 3.10 or late
 Set it up in your workspace:
 
 1. `scripts/init-workspace.sh <folder> --with-sweep` (or `/marshal:init` and answer yes). It copies the files and prints
-   the crontab line. It never installs it.
-2. `cp config/marshal.example.json config/marshal.json` and fill it in. The sweep needs `timezone` (an IANA name such as
-   `Europe/Berlin`): its log lines and the headless run's clock use it. Optional: `watch_repos`, a list of
-   `"owner/name"` repos whose open PRs it always reads, on top of the repos your live sessions are in. Commit the file.
+   the crontab line. It never installs it. In a workspace made before the Decision Board it also replaces the old
+   shipped push guard with the current one (keeping `.bak` copies), so `config/marshal.json` is guarded.
+2. `cp config/marshal.example.json config/marshal.json` and fill it in. Your name, time zone and
+   projects must all be set, or no sweep runs. Its log lines and the headless run's clock use `timezone` (an IANA name
+   such as `Europe/Berlin`). Optional: `watch_repos`, a list of `"owner/name"` repos whose open PRs it always reads, on
+   top of the repos your live sessions are in. Commit the file.
 3. The workspace's remote must be called `github` and its branch `main` (install step 5 does this). With a remote called
    `origin`: `git remote rename origin github`.
 4. Cron has no login. Make a long-lived token with `claude setup-token`, put
@@ -291,6 +326,8 @@ sweep ships without it: those parts are commented out and marked `DISABLED-IN-PU
 
 ```
 python3 -I scripts/usage/test_usage_recorder.py
+python3 -I scripts/usage/test_net_run.py
+python3 -I scripts/usage/test_cost_board.py
 python3 -I scripts/bus/test_bus.py
 sh scripts/test_install_worker_rules.sh
 sh scripts/test_session_start_hook.sh
@@ -298,6 +335,10 @@ sh scripts/test_init_workspace.sh
 sh scripts/test_git_guard.sh
 sh scripts/test_guard_state_workflow.sh
 python3 -I scripts/marshal/test_settings.py
+python3 -I scripts/marshal/test_board_sync.py
+python3 -I scripts/marshal/test_remind.py
+python3 -I scripts/marshal/test_decision_board_page.py   # needs Chrome or Chromium
+sh scripts/test_suite_slot.sh
 python3 -I scripts/marshal/test_precheck.py
 python3 -I scripts/marshal/test_sweep.py
 python3 -I scripts/sessions/test_input_box.py

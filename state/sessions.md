@@ -7,7 +7,7 @@ stopped.
 
 | Canonical name | Where (tmux session:window, or machine) | Id (from the transcript file name) | Status | Last checked | Plain-language note |
 |---|---|---|---|---|---|
-| **[PROJECTA] BUILD: example feature -server** | tmux `projecta:1` on the server | `00000000-0000-0000-0000-000000000000` | idle, waiting on the owner (question 2 of 3) | 2026-01-01 09:00 | EXAMPLE ROW, delete it. Building the example feature; PR open, checks green. |
+| **[PROJECTA] example feature -srv** | tmux `projecta:1` on the server | `00000000-0000-0000-0000-000000000000` | idle, waiting on the owner (question 2 of 3) | 2026-01-01 09:00 | EXAMPLE ROW, delete it. Building the example feature; PR open, checks green. |
 
 ## Retired or parked
 

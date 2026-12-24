@@ -1,100 +1,155 @@
-"""Tests for settings.py: config/marshal.json, read with the standard library only.
-Run: python3 -I scripts/marshal/test_settings.py
+"""Tests for settings.py: config/marshal.json of a workspace, read and checked.
+The example file that init copies must load as it is. Made-up owner and projects.
+Run: python3 -I scripts/marshal/test_settings.py   (pytest collects it too)
 """
+
+from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from typing import Any
 
-here = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, here)
-from settings import SettingsError, load_settings, require, watch_repos
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from settings import SettingsError, load_settings, project_codes, watch_repos
 
-EXAMPLE = os.path.join(
-    os.path.dirname(os.path.dirname(here)), "config", "marshal.example.json"
-)
+EXAMPLE = Path(__file__).resolve().parents[2] / "config" / "marshal.example.json"
+GOOD: dict[str, Any] = {
+    "owner_name": "Alex",
+    "timezone": "Europe/Berlin",
+    "projects": [{"code": "AT", "name": "Atlas"}, {"code": "BC2", "name": "Beacon"}],
+}
 
 
 class SettingsTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
-        self.root = self._tmp.name
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
 
-    def tearDown(self):
-        self._tmp.cleanup()
+    def write(self, data: object) -> None:
+        path = self.root / "config" / "marshal.json"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(
+            data if isinstance(data, str) else json.dumps(data), encoding="utf-8"
+        )
 
-    def put(self, text):
-        os.makedirs(os.path.join(self.root, "config"), exist_ok=True)
-        with open(os.path.join(self.root, "config", "marshal.json"), "w") as fh:
-            fh.write(text)
-
-    def test_the_example_file_is_valid_and_has_every_key(self):
-        os.makedirs(os.path.join(self.root, "config"))
-        shutil.copy(EXAMPLE, os.path.join(self.root, "config", "marshal.json"))
-        s = load_settings(self.root)
-        for key in ("owner_name", "timezone", "projects"):
-            require(s, key)
-        self.assertEqual(watch_repos(s), [])
-        self.assertTrue(all({"code", "name"} <= set(p) for p in s["projects"]))
-
-    def test_errors_name_the_file_or_the_key(self):
-        with self.assertRaisesRegex(SettingsError, r"config/marshal\.json is missing"):
+    def refused(self, data: object) -> str:
+        self.write(data)
+        with self.assertRaises(SettingsError) as caught:
             load_settings(self.root)
-        self.put("{not json")
-        with self.assertRaisesRegex(SettingsError, "could not be read"):
-            load_settings(self.root)
-        self.put("[1, 2]")
-        with self.assertRaisesRegex(SettingsError, "one JSON object"):
-            load_settings(self.root)
-        for value in (None, "", []):
-            with (
-                self.subTest(value=value),
-                self.assertRaisesRegex(
-                    SettingsError, "setting 'owner_name' is missing"
-                ),
-            ):
-                require({"owner_name": value}, "owner_name")
-        with self.assertRaisesRegex(SettingsError, "not a known IANA time zone"):
-            require({"timezone": "Mars/Olympus"}, "timezone")
+        return str(caught.exception)
 
-    def test_watch_repos_must_be_owner_name_strings(self):
+    def test_good_settings_load_and_keep_extra_keys(self) -> None:
+        self.write({**GOOD, "board": {"artifact": ""}, "_note": "ignored"})
+        got = load_settings(str(self.root))
+        self.assertEqual(got["owner_name"], "Alex")
+        self.assertEqual(got["board"], {"artifact": ""})
+        self.assertEqual(project_codes(got), ("AT", "BC2"))
+
+    def test_the_example_file_loads_as_shipped(self) -> None:
+        self.write(EXAMPLE.read_text(encoding="utf-8"))
+        got = load_settings(self.root)
+        self.assertEqual(project_codes(got)[-1], "MSL")
+        self.assertEqual(got["board"]["marshal_session"], "[MSL] OPS: Marshal")
+        self.assertEqual(watch_repos(got), [])
+
+    def test_a_missing_file_says_where_and_what_to_copy(self) -> None:
+        with self.assertRaises(SettingsError) as caught:
+            load_settings(self.root)
+        self.assertIn(str(self.root / "config" / "marshal.json"), str(caught.exception))
+        self.assertIn("marshal.example.json", str(caught.exception))
+
+    def test_every_problem_names_its_key(self) -> None:
+        for data, says in (
+            ("{not json", "not valid JSON"),
+            ([GOOD], "one JSON object"),
+            (
+                {k: v for k, v in GOOD.items() if k != "owner_name"},
+                "missing key 'owner_name'",
+            ),
+            ({**GOOD, "owner_name": " "}, "'owner_name'"),
+            (
+                {k: v for k, v in GOOD.items() if k != "timezone"},
+                "missing key 'timezone'",
+            ),
+            ({**GOOD, "timezone": "Atlantis/Capital"}, "'timezone'"),
+            ({**GOOD, "timezone": "../etc"}, "'timezone'"),
+            (
+                {k: v for k, v in GOOD.items() if k != "projects"},
+                "missing key 'projects'",
+            ),
+            ({**GOOD, "projects": []}, "'projects'"),
+            ({**GOOD, "projects": ["AT"]}, "entry 0"),
+            ({**GOOD, "projects": [{"code": "at", "name": "Atlas"}]}, "'code'"),
+            ({**GOOD, "projects": [{"code": "1A", "name": "Atlas"}]}, "'code'"),
+            ({**GOOD, "projects": [{"code": "AT", "name": ""}]}, "'name'"),
+            (
+                {
+                    **GOOD,
+                    "projects": [
+                        {"code": "AT", "name": "A"},
+                        {"code": "AT", "name": "B"},
+                    ],
+                },
+                "twice",
+            ),
+        ):
+            with self.subTest(says=says):
+                self.assertIn(says, self.refused(data))
+
+    def test_watch_repos_must_be_owner_name_strings(self) -> None:
+        self.assertEqual(watch_repos(GOOD), [])
         self.assertEqual(
             watch_repos({"watch_repos": ["b/x", "a/y", "b/x"]}), ["a/y", "b/x"]
         )
-        for bad in ("a/b", ["a"], ["a/b/c"], [3], ["a b/c"]):
-            with self.subTest(value=bad), self.assertRaises(SettingsError):
+        for bad in ("a/b", ["a"], ["a/b/c"], [3], ["a b/c"], None):
+            with self.subTest(value=bad), self.assertRaisesRegex(
+                SettingsError, "'watch_repos'"
+            ):
                 watch_repos({"watch_repos": bad})
 
-    def test_the_command_line_prints_one_setting(self):
-        self.put(
-            json.dumps(
-                {
-                    "timezone": "Asia/Tokyo",
-                    "projects": [{"code": "AT", "name": "Atlas"}],
-                }
-            )
+    def cli(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "settings.py")
+        return subprocess.run(
+            [sys.executable, "-I", script, *args],
+            env={**os.environ, "MARSHAL_ROOT": str(self.root), **env},
+            capture_output=True,
+            text=True,
+            check=False,
         )
 
-        def get(key):
-            return subprocess.run(
-                [sys.executable, "-I", os.path.join(here, "settings.py"), "get", key],
-                env=dict(os.environ, MARSHAL_ROOT=self.root),
-                capture_output=True,
-                text=True,
-                check=False,
-            )
+    def test_the_command_line_prints_one_checked_setting(self) -> None:
+        self.write(GOOD)
+        r = self.cli("get", "timezone")
+        self.assertEqual((r.returncode, r.stdout), (0, "Europe/Berlin\n"))
+        r = self.cli("get", "projects")
+        self.assertEqual(json.loads(r.stdout), GOOD["projects"])
+        r = self.cli("get", "nope")
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        self.assertIn("missing key 'nope'", r.stderr)
+        self.write({k: v for k, v in GOOD.items() if k != "owner_name"})
+        r = self.cli("get", "timezone")  # the whole file is checked, not only this key
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        self.assertIn("missing key 'owner_name'", r.stderr)
+        self.assertEqual(self.cli("get").returncode, 2)
 
-        r = get("timezone")
-        self.assertEqual((r.returncode, r.stdout), (0, "Asia/Tokyo\n"))
-        r = get("projects")
-        self.assertEqual(json.loads(r.stdout), [{"code": "AT", "name": "Atlas"}])
-        r = get("owner_name")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("setting 'owner_name' is missing", r.stderr)
+    def test_the_sweep_cache_needs_no_settings_and_is_one_per_repository(self) -> None:
+        r = self.cli("cache", MARSHAL_SWEEP_CACHE="/x/cache")
+        self.assertEqual((r.returncode, r.stdout), (0, "/x/cache\n"))
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        (self.root / "sub").mkdir()
+        env = {"MARSHAL_SWEEP_CACHE": "", "HOME": "/home/alex"}
+        r = self.cli("cache", **env)
+        self.assertRegex(
+            r.stdout, r"^/home/alex/\.cache/claude/marshal-sweep/[0-9a-f]{64}\n$"
+        )
+        r2 = self.cli("cache", **{**env, "MARSHAL_ROOT": str(self.root / "sub")})
+        self.assertEqual(r2.stdout, r.stdout)
 
 
 if __name__ == "__main__":

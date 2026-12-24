@@ -31,7 +31,11 @@ FILES = (
     "settings.py",
 )
 SESSION_FILES = ("input_box.py", "session_records.py")  # the precheck imports them
-SETTINGS = {"owner_name": "Alex", "timezone": "Europe/Berlin", "projects": []}
+SETTINGS = {
+    "owner_name": "Alex",
+    "timezone": "Europe/Berlin",
+    "projects": [{"code": "AT", "name": "Atlas"}],
+}
 OWNER_PROMPT = (
     "Check all open sessions to see if they are awaiting feedback. Give them to me using your rules "
     "in project priority order, but don't interrupt me until I answer previous question. If they are not "
@@ -637,7 +641,8 @@ class SweepTests(FakeSweep):
         self.assertNotEqual(r.returncode, 0)
         self.assertEqual(self.calls(), [])
         log = read(self.log)
-        self.assertIn("config/marshal.json is missing", log)
+        self.assertIn("no settings file", log)
+        self.assertIn("config/marshal.json", log)
         self.assertIn("fire-failed reason=no-timezone-setting", log)
 
     def test_unchanged_starts_no_claude_and_queues_one_log_line(self):

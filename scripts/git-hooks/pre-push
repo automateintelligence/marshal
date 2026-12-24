@@ -6,13 +6,17 @@
 #   1. the remote is the public Marshal repo (github.com/automateintelligence/marshal, with or
 #      without .git, https or ssh, any letter case), or
 #   2. GitHub reports the remote repo as PUBLIC and state/ differs from the shipped templates
-#      or config/marshal.json contains owner settings (including in earlier pushed commits).
+#      (checked on every commit being pushed that touches state/, and on the tip).
 #      The templates are listed in scripts/git-hooks/state-templates.manifest (git blob ids).
-#      Without the manifest, any state/ file counts as different (fails closed).
+#      Without the manifest, any state/ file counts as different (fails closed). Any file that is
+#      not a template counts too, such as the Decision Board's question files in state/questions/.
+#   3. GitHub reports the remote repo as PUBLIC and a commit being pushed holds config/marshal.json
+#      (the workspace settings: the owner's name and projects, and the Cost Board's subscription
+#      figures). Only config/marshal.example.json may go to a public repo.
 #
-# The visibility check needs the GitHub CLI (gh). If gh is missing, or it cannot answer (not logged
-# in, no network), only check 1 applies and the hook prints a warning. Remotes that are not on
-# github.com (a local path, another host) are not checked against GitHub.
+# The visibility check needs the GitHub CLI (gh). If it cannot confirm privacy, including
+# missing gh, lookup failures and other hosting services, private content is refused. Local
+# filesystem remotes are allowed. Pristine templates may go to an unverified remote.
 #
 # Installed by scripts/install-git-hooks.sh into .git/hooks/pre-push. Git calls it as
 #   pre-push <remote-name> <remote-url>   with lines "<local ref> <local sha> <remote ref> <remote sha>" on stdin.
@@ -24,6 +28,7 @@ set -u
 
 PUBLIC_REPO='github.com/automateintelligence/marshal'
 MANIFEST_REL='scripts/git-hooks/state-templates.manifest'
+SETTINGS_REL='config/marshal.json'
 
 # host/owner/repo in lower case: no scheme, user info, port, "www.", trailing slash or ".git".
 normalize_url() {
@@ -60,38 +65,38 @@ if is_public_marshal "$url"; then
 fi
 
 norm=$(normalize_url "$url")
+visibility=UNKNOWN
 case "$norm" in
-    github.com/*) ;;
-    *) exit 0 ;;                       # not on github.com: nothing to ask GitHub
-esac
-owner_repo=${norm#github.com/}
-case "$owner_repo" in
-    */*/*|*/|/*|'') exit 0 ;;          # not a plain owner/repo address
-esac
-
-gh_bin=${MARSHAL_GH:-gh}
-if ! command -v "$gh_bin" > /dev/null 2>&1; then
-    echo "marshal pre-push: WARNING: the GitHub CLI (gh) is not installed, so I cannot check whether $norm is public." >&2
-    echo "marshal pre-push: Only the public Marshal repo is blocked. Make sure $norm is PRIVATE." >&2
-    exit 0
-fi
-
-if command -v timeout > /dev/null 2>&1; then
-    visibility=$(timeout 20 "$gh_bin" repo view "github.com/$owner_repo" --json visibility --jq .visibility 2>/dev/null)
-else
-    visibility=$("$gh_bin" repo view "github.com/$owner_repo" --json visibility --jq .visibility 2>/dev/null)
-fi
-case "$visibility" in
-    PUBLIC) ;;
-    PRIVATE|INTERNAL) exit 0 ;;
+    github.com/*)
+        owner_repo=${norm#github.com/}
+        case "$owner_repo" in
+            */*/*|*/|/*|'') ;; # not a plain owner/repo: visibility remains unknown
+            *)
+                gh_bin=${MARSHAL_GH:-gh}
+                if command -v "$gh_bin" > /dev/null 2>&1; then
+                    if command -v timeout > /dev/null 2>&1; then
+                        visibility=$(timeout 20 "$gh_bin" repo view "github.com/$owner_repo" --json visibility --jq .visibility 2>/dev/null) || visibility=UNKNOWN
+                    else
+                        visibility=$("$gh_bin" repo view "github.com/$owner_repo" --json visibility --jq .visibility 2>/dev/null) || visibility=UNKNOWN
+                    fi
+                fi
+                ;;
+        esac
+        ;;
     *)
-        echo "marshal pre-push: WARNING: gh could not tell me whether $norm is public (not logged in, or no network)." >&2
-        echo "marshal pre-push: Only the public Marshal repo is blocked. Make sure $norm is PRIVATE." >&2
-        exit 0
+        # Local filesystem destinations are not public hosting services.
+        case "$url" in /*|./*|../*|file:///*) exit 0 ;; esac
+        [ ! -d "$url" ] || exit 0
         ;;
 esac
+case "$visibility" in
+    PRIVATE|INTERNAL) exit 0 ;;
+    PUBLIC) remote_description='a PUBLIC repo on GitHub' ;;
+    *) remote_description='a remote whose privacy could not be verified' ;;
+esac
 
-# The remote is public. Allow the push only when state/ is still exactly the shipped templates.
+# The remote is public or unverified. Allow only the shipped templates and no
+# commit holds the workspace settings.
 top=$(git rev-parse --show-toplevel 2>/dev/null) || top=.
 expected=''
 if [ -r "$top/$MANIFEST_REL" ]; then
@@ -99,17 +104,23 @@ if [ -r "$top/$MANIFEST_REL" ]; then
 fi
 
 differs=0
+settings=0
 while read -r local_ref local_sha remote_ref remote_sha; do
     case "$local_sha" in *[!0]*) ;; *) continue ;; esac     # all zeros: a branch deletion
     range=$local_sha
     case "$remote_sha" in
         *[!0]*) git cat-file -e "$remote_sha^{commit}" 2>/dev/null && range="$remote_sha..$local_sha" ;;
     esac
-    commits="$local_sha $(git rev-list --full-history "$range" -- state/ config/marshal.json 2>/dev/null)"
+    commits="$local_sha $(git rev-list --full-history "$range" -- state/ "$SETTINGS_REL" 2>/dev/null)"
     for c in $commits; do
-        if git cat-file -e "$c:config/marshal.json" 2>/dev/null; then
-            echo "PUSH REFUSED (Marshal privacy guard): $norm is a PUBLIC repo on GitHub and config/marshal.json contains owner settings in the pushed history." >&2
-            exit 1
+        if git cat-file -e "$c:$SETTINGS_REL" 2>/dev/null; then
+            settings=1
+            break 2
+        fi
+        # Questions are never templates, even if somebody regenerates the manifest in a workspace.
+        if git cat-file -e "$c:state/questions" 2>/dev/null; then
+            differs=1
+            break 2
         fi
         listing=$(git ls-tree -r "$c" -- state/ 2>/dev/null \
             | awk -F'\t' '{ split($1, a, " "); print a[3] "  " $2 }' | LC_ALL=C sort)
@@ -121,10 +132,19 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     done
 done
 
+if [ "$settings" -eq 1 ]; then
+    {
+        echo "PUSH REFUSED (Marshal privacy guard)."
+        echo "$norm is $remote_description, and a commit being pushed holds $SETTINGS_REL,"
+        echo "the workspace settings (your name, your projects and any subscription figures)."
+        echo "Make that repo private on GitHub, or push to a different PRIVATE repo."
+    } >&2
+    exit 1
+fi
 if [ "$differs" -eq 1 ]; then
     {
         echo "PUSH REFUSED (Marshal privacy guard)."
-        echo "$norm is a PUBLIC repo on GitHub, and state/ here has been filled in"
+        echo "$norm is $remote_description, and state/ here has been filled in"
         echo "(it differs from the shipped templates). state/ holds notes about your work."
         echo "Make that repo private on GitHub, or push to a different PRIVATE repo."
     } >&2

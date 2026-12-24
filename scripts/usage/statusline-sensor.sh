@@ -7,6 +7,10 @@
 # temp file in the same folder, then moved into place, so a reader never sees half a file.
 # No model call, no network. It always exits 0 and prints nothing on stderr: a broken status
 # line must never get in the way of a session. Bad or empty input is not saved over a good file.
+# It also saves a per-session copy (session_id, transcript_path, cwd, context_window, model,
+# captured_at) to ~/.cache/claude/sessions/<session_id>.json the same way, only when session_id
+# is a UUID, and gives up after the same time limit as the wrapped command (below). It holds each
+# session's own context reading; the file above only holds the latest reading from any session.
 #
 #   statusline-sensor.sh [existing-statusline-script]
 #
@@ -29,9 +33,33 @@
 #      (With no existing statusLine, leave off the second path.) Restart sessions to pick it up.
 #
 # Test settings (not needed in normal use): USAGE_STATUSLINE_FILE moves the saved file,
-# USAGE_NOW (for example 2026-10-27T20:00:00Z) replaces the clock.
+# USAGE_SESSIONS_DIR moves the per-session folder, USAGE_NOW (for example 2026-10-27T20:00:00Z) replaces the clock.
 set -uo pipefail
 exec 2>/dev/null
+
+# Per-session copy: the combined file above only holds the latest reading from ANY session. Only a
+# UUID session_id is used as a file name. Run by main() under the same time limit as the wrapped
+# command, writing through the temp file main() names, so a stalled write never holds up the status
+# line and main() removes what it left.
+# shellcheck disable=SC2329 # invoked through bash -c by main()
+save_session_copy() {
+  local input="$1" now="$2" dir="$3" tmp="$4" sid
+  # \A and \z: jq's ^ and $ also match at line breaks, and $(...) strips a trailing newline.
+  sid="$(printf '%s' "$input" | jq -r 'if type == "object" and (.session_id | type) == "string"
+    and (.session_id | test("\\A[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\\z"))
+    then .session_id else empty end')" || return 0
+  [[ "$sid" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]] \
+    || return 0
+  mkdir -p "$dir" || return 0
+  if printf '%s' "$input" \
+      | jq -ec --arg t "$now" '{session_id, transcript_path, cwd: (.workspace.current_dir // .cwd),
+          context_window, model, captured_at: $t}' > "$tmp" \
+    && [ -s "$tmp" ]; then
+    mv -f "$tmp" "$dir/$sid.json"
+  else
+    rm -f "$tmp"
+  fi
+}
 
 main() {
   local wrapped="${1:-}"
@@ -53,6 +81,10 @@ main() {
     else
       rm -f "$tmp"
     fi
+    local sdir="${USAGE_SESSIONS_DIR:-$HOME/.cache/claude/sessions}"
+    export -f save_session_copy
+    timeout -k 1 "$limit" bash -c 'save_session_copy "$@"' _ "$input" "$now" "$sdir" "$sdir/.tmp.$$" || true
+    rm -f "$sdir/.tmp.$$"
   fi
 
   if [ -n "$wrapped" ] && [ -f "$wrapped" ]; then

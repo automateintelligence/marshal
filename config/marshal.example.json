@@ -1,9 +1,67 @@
 {
-  "owner_name": "Alex",
-  "timezone": "Europe/Berlin",
-  "projects": [
-    { "code": "AT", "name": "Atlas" },
-    { "code": "BC", "name": "Beacon" }
-  ],
-  "watch_repos": []
+ "_about": "Marshal workspace settings. Copy this file to config/marshal.json and fill it in. Keys that start with _ are notes and are ignored. config/marshal.json names your projects: it stays in your private workspace repo, and the push guard refuses to send it to a public repo.",
+ "owner_name": "Alex",
+ "_owner_name": "How Marshal and its pages address you.",
+ "timezone": "Europe/Berlin",
+ "_timezone": "Your IANA time zone. Dates, the board's Today and flow line, and the times in relayed answers use it.",
+ "projects": [
+  {"code": "AT", "name": "Atlas"},
+  {"code": "BC", "name": "Beacon"},
+  {"code": "MSL", "name": "Marshal"}
+ ],
+ "_projects": "Your projects in priority order (the board's Today and its project list follow it). The code is the [CODE] of session names and the first part of a question ID: capital letters and digits, starting with a letter.",
+ "watch_repos": [],
+ "_watch_repos": "Only for the optional cron sweep (init-workspace.sh --with-sweep). GitHub repos as \"owner/name\" whose open PRs it always reads, on top of the repos your live sessions are in.",
+ "board": {
+  "artifact": "",
+  "_artifact": "The Decision Board's link (https://claude.ai/artifact/...) or id, once it is published. Empty before the first publish.",
+  "marshal_session": "[MSL] OPS: Marshal",
+  "_marshal_session": "How the live Marshal session's name starts. The cron reminder (scripts/marshal/remind.py) sends its message to that session.",
+  "last_sessions": [],
+  "_last_sessions": "Session lines (a question ID without its number, such as \"BC-Roadmap\") that sort last within their project on the board."
+ },
+ "_board": "Only for the optional Decision Board (init-workspace.sh --with-board). Leave it out otherwise.",
+ "cost_board": {
+  "_about": "Read by scripts/usage/cost_board.py. prices are Anthropic's public list prices in USD per million tokens, copied from source_url on date_read. CHECK THEM against that page before you trust a dollar figure, and add any model you use that is missing.",
+  "prices": {
+   "source_url": "https://platform.claude.com/docs/en/about-claude/pricing.md",
+   "date_read": "2026-12-21",
+   "models": {
+    "claude-fable-5-2": {"input": 8, "output": 40, "cache_write_5m": 10, "cache_write_1h": 16, "cache_read": 0.2},
+    "claude-mythos-5-2": {"input": 8, "output": 40, "cache_write_5m": 10, "cache_write_1h": 16, "cache_read": 0.2},
+    "claude-fable-5-1": {"input": 10, "output": 50, "cache_write_5m": 12.5, "cache_write_1h": 20, "cache_read": 0.25},
+    "claude-mythos-5-1": {"input": 10, "output": 50, "cache_write_5m": 12.5, "cache_write_1h": 20, "cache_read": 0.25},
+    "claude-fable-5": {"input": 10, "output": 50, "cache_write_5m": 12.5, "cache_write_1h": 20, "cache_read": 1},
+    "claude-mythos-5": {"input": 10, "output": 50, "cache_write_5m": 12.5, "cache_write_1h": 20, "cache_read": 1},
+    "claude-opus-5-6": {"input": 4, "output": 20, "cache_write_5m": 5, "cache_write_1h": 8, "cache_read": 0.2},
+    "claude-opus-5-5": {"input": 4, "output": 20, "cache_write_5m": 5, "cache_write_1h": 8, "cache_read": 0.2},
+    "claude-opus-5": {"input": 5, "output": 25, "cache_write_5m": 6.25, "cache_write_1h": 10, "cache_read": 0.5},
+    "claude-opus-4-8": {"input": 5, "output": 25, "cache_write_5m": 6.25, "cache_write_1h": 10, "cache_read": 0.5},
+    "claude-opus-4-7": {"input": 5, "output": 25, "cache_write_5m": 6.25, "cache_write_1h": 10, "cache_read": 0.5},
+    "claude-opus-4-6": {"input": 5, "output": 25, "cache_write_5m": 6.25, "cache_write_1h": 10, "cache_read": 0.5},
+    "claude-opus-4-5": {"input": 5, "output": 25, "cache_write_5m": 6.25, "cache_write_1h": 10, "cache_read": 0.5},
+    "claude-sonnet-5-6": {"input": 2, "output": 10, "cache_write_5m": 2.5, "cache_write_1h": 4, "cache_read": 0.1},
+    "claude-sonnet-5-5": {"input": 2, "output": 10, "cache_write_5m": 2.5, "cache_write_1h": 4, "cache_read": 0.1},
+    "claude-sonnet-5": {"input": 2, "output": 10, "cache_write_5m": 2.5, "cache_write_1h": 4, "cache_read": 0.2},
+    "claude-sonnet-4-6": {"input": 3, "output": 15, "cache_write_5m": 3.75, "cache_write_1h": 6, "cache_read": 0.3},
+    "claude-haiku-5-5": {
+     "input": 0.1, "output": 0.5, "cache_write_5m": 0.125, "cache_write_1h": 0.2, "cache_read": 0.01,
+     "long_prompt": {"threshold_tokens": 100000, "input": 0.5, "output": 2.5, "cache_write_5m": 0.625, "cache_write_1h": 1, "cache_read": 0.05}
+    },
+    "claude-haiku-4-5": {"input": 1, "output": 5, "cache_write_5m": 1.25, "cache_write_1h": 2, "cache_read": 0.1}
+   }
+  },
+  "_calibration_example": {
+   "_about": "EXAMPLE ONLY, made-up numbers, never read. The Plan $ column appears after you run: python3 scripts/usage/cost_board.py --calibrate START END PERCENT --monthly-usd PRICE. That writes a block like this one as cost_board.calibration, from your own transcripts.",
+   "monthly_usd": 100,
+   "weekly_usd": 25,
+   "window_start": "2026-01-05T00:00:00Z",
+   "window_end": "2026-01-07T00:00:00Z",
+   "reading_percent": 40,
+   "api_total_usd": 200,
+   "factor": 0.05,
+   "computed_on": "2026-01-07"
+  }
+ },
+ "_cost_board": "Only for the optional Cost Board (init-workspace.sh --with-cost-board). Leave it out otherwise. The prices are EXAMPLE list prices: check them against source_url before you trust a dollar figure."
 }

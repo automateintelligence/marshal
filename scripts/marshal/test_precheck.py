@@ -24,6 +24,11 @@ NOW = "2026-11-10T20:00:00Z"
 REPO = "acme/widgets"
 MARSHAL = "[MSL] OPS: Marshal -srv"
 ZONE = "Europe/Berlin"
+SETTINGS = {
+    "owner_name": "Alex",
+    "timezone": ZONE,
+    "projects": [{"code": "AT", "name": "Atlas"}],
+}
 
 
 def at_time(text):
@@ -97,7 +102,7 @@ class System:
         os.chmod(self.gh, 0o755)
         self.usage(21)
         self.prs({})
-        self.settings({"owner_name": "Alex", "timezone": ZONE, "projects": []})
+        self.settings(SETTINGS)
 
     def settings(self, data):
         write(os.path.join(self.marshal, "config", "marshal.json"), json.dumps(data))
@@ -527,7 +532,7 @@ class PrecheckTests(unittest.TestCase):
         )
 
     def test_watch_repos_from_the_settings_are_read_too(self):
-        self.sys.settings({"timezone": ZONE, "watch_repos": ["acme/gadgets"]})
+        self.sys.settings({**SETTINGS, "watch_repos": ["acme/gadgets"]})
         self.sys.prs({3: 1}, repo="acme/gadgets")
         _, _, facts = self.sys.run()
         snap = snapshot(facts)
@@ -542,10 +547,10 @@ class PrecheckTests(unittest.TestCase):
 
     def test_missing_or_bad_settings_stop_the_precheck_with_a_clear_error(self):
         for data, why in (
-            (None, "config/marshal.json is missing"),
-            ({"owner_name": "Alex"}, "setting 'timezone' is missing"),
-            ({"timezone": "Mars/Olympus"}, "not a known IANA time zone"),
-            ({"timezone": ZONE, "watch_repos": ["not a repo"]}, "watch_repos"),
+            (None, "no settings file"),
+            ({"owner_name": "Alex"}, "missing key 'timezone'"),
+            ({**SETTINGS, "timezone": "Mars/Olympus"}, "not a known IANA time zone"),
+            ({**SETTINGS, "watch_repos": ["not a repo"]}, "watch_repos"),
         ):
             with self.subTest(data=data):
                 path = os.path.join(self.sys.marshal, "config", "marshal.json")
