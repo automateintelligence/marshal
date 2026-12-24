@@ -120,10 +120,10 @@ CLAUDE_PLUGIN_ROOT="$root" sh -c "$cmd" < /dev/null > "$work/out"; rc=$?
 check "hooks.json command runs with CLAUDE_PLUGIN_ROOT set" '[ "$rc" -eq 0 ] && decoded_equals "$work/out" "$expected"'
 
 # 9. plugin.json basics.
-check "plugin.json: name marshal, version 0.1.0, license MIT" 'python3 -I -c "
+check "plugin.json: name marshal, version 0.2.0, license MIT" 'python3 -I -c "
 import json,sys
 d=json.load(open(sys.argv[1]))
-sys.exit(0 if (d[\"name\"],d[\"version\"],d[\"license\"])==(\"marshal\",\"0.1.0\",\"MIT\") else 1)
+sys.exit(0 if (d[\"name\"],d[\"version\"],d[\"license\"])==(\"marshal\",\"0.2.0\",\"MIT\") else 1)
 " "$root/.claude-plugin/plugin.json"'
 check "plugin.json skills path exists and holds the four skills" '[ -f "$root/.claude/skills/handoff/SKILL.md" ] && [ -f "$root/.claude/skills/grilling/SKILL.md" ] && [ -f "$root/.claude/skills/grill-with-docs/SKILL.md" ] && [ -f "$root/.claude/skills/domain-modeling/SKILL.md" ] && [ -f "$root/.claude/skills/LICENSE-mattpocock-skills.txt" ]'
 
